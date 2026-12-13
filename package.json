@@ -35,7 +35,7 @@
     "tsx": "^4.20.6",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.71.0",
-    "wrangler": "^4.153.0"
+    "wrangler": "^4.173.1"
   },
   "dependencies": {
     "drizzle-orm": "^0.44.7",

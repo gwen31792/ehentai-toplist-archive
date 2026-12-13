@@ -37,5 +37,5 @@
 - 然后运行 `pnpm nx build db`
 
 ## Dev workflows
-- Prefer Nx targets from repo root: `pnpm nx dev web`, `pnpm nx build web`, `pnpm nx lint web`, `pnpm nx typecheck web`, `pnpm nx dev crawler`, `pnpm nx deploy crawler`, `pnpm nx build db`.
-- If Cloudflare bindings change, regenerate types in `apps/web`: `pnpm cf-typegen`.
+- Use `pnpm nx dev web` for Next.js and `pnpm nx dev crawler --mode=offline` for the Vite Worker with local bindings. Both projects configure remote D1 by default. Do not trigger live crawler jobs.
+- Run `pnpm nx build <project>`, `pnpm nx lint <project>` and `pnpm nx typecheck <project>` from the root. The `cf-typegen` target runs `wrangler types` for Web and `cf workers types` for Crawler.

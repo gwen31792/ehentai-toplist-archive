@@ -27,7 +27,7 @@ export default {
         await env.QUEUE.send(SYNC_PREVIEW_ASSETS_MESSAGE)
         break
       default:
-        // cron 表达式要和 wrangler.jsonc 的 triggers.crons 同步修改，漏改会让对应任务停跑，记录日志便于发现
+        // cron 表达式要和 cloudflare.config.ts 的 triggers.scheduled 同步修改，漏改会让对应任务停跑。
         console.warn('Ignoring unexpected cron trigger.', { cron: controller.cron })
         break
     }

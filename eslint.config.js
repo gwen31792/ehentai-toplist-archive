@@ -26,6 +26,7 @@ export default [
       '**/src/components/ui/**', // shadcn/ui 组件库
       '**/.nx/**',
       '**/.open-next/**',
+      '**/.cloudflare/**',
       '**/.wrangler/**',
       '**/*.d.ts',
     ],

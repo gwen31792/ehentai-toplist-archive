@@ -2,14 +2,15 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "outDir": "dist",
-    "types": [
-      "./worker-configuration"
-    ],
-    "rootDir": "src",
+    "types": [],
+    "rootDir": ".",
     "tsBuildInfoFile": "dist/tsconfig.app.tsbuildinfo"
   },
   "include": [
-    "src/**/*.ts"
+    "src/**/*.ts",
+    "cloudflare.config.ts",
+    "vite.config.ts",
+    ".cloudflare/types"
   ],
   "exclude": [],
   "references": [

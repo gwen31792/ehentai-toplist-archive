@@ -2,10 +2,13 @@
   "name": "@ehentai-toplist-archive/crawler",
   "version": "0.0.1",
   "private": true,
+  "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
-    "cf-typegen": "wrangler types"
+    "dev": "cf dev",
+    "build": "cf build",
+    "preview": "cf build && vite preview",
+    "deploy": "cf deploy",
+    "cf-typegen": "cf workers types"
   },
   "dependencies": {
     "@ehentai-toplist-archive/db": "workspace:^",
@@ -29,11 +32,26 @@
           "^build"
         ]
       },
+      "build": {
+        "dependsOn": [
+          "^build"
+        ]
+      },
+      "preview": {
+        "dependsOn": [
+          "^build"
+        ]
+      },
       "deploy": {
         "dependsOn": [
           "^build"
         ]
       }
     }
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.0.3",
+    "cf": "^1.1.0",
+    "vite": "^8.4.2"
   }
 }

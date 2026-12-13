@@ -51,8 +51,10 @@ yarn-error.log*
 next-env.d.ts
 
 # cloudflare
+.cloudflare/
 .wrangler
 .dev.vars
+.dev.vars.*
 worker-configuration.d.ts
 cloudflare-env.d.ts
 

@@ -18,19 +18,26 @@ pnpm nx lint web             # Lint 检查
 pnpm nx typecheck web        # 类型检查
 
 # Crawler
-pnpm nx dev crawler          # 爬虫开发服务器
+pnpm nx dev crawler --mode=offline   # Vite + 本地绑定
+pnpm nx build crawler        # 构建纯后端 Worker
+pnpm nx preview crawler --mode=offline
 pnpm nx deploy crawler       # 部署到 Cloudflare
 pnpm nx cf-typegen crawler   # 生成 Workers 类型（typecheck 会先自动执行）
 
 # 数据库包（修改 schema 后必须执行）
 pnpm nx build db
 
+# Crawler 部署预演（先构建 db）
+pnpm --dir apps/crawler exec cf deploy --dry-run
+
 # Web 特定命令（apps/web 目录下）
 cd apps/web
 pnpm cf-typegen              # 生成 Cloudflare 环境类型
 pnpm preview                 # 预览构建
-pnpm deploy                  # 部署
+pnpm run deploy              # 部署
 ```
+
+两个项目的 D1 开发绑定都启用了远程访问。`--mode=offline` 仅适用于 Crawler 的 Vite 开发和预览，关闭远程绑定后仍需避免触发真实抓取任务。
 
 ## 项目架构
 
@@ -124,8 +131,8 @@ Crawler 使用 Zod 解析 Cheerio 提取的 HTML 数据，因为：
 
 ### 类型安全
 - 修改 `packages/db` 后必须 `pnpm nx build db`
-- Workers 类型（web 的 `cloudflare-env.d.ts`、crawler 的 `worker-configuration.d.ts`）由 `wrangler types` 根据 wrangler 配置和已安装的 wrangler 版本生成，不提交到 git
-- `typecheck` 依赖 `cf-typegen`，每次先重新生成类型再检查；绑定、compatibility date 或 wrangler 版本变化后直接跑 typecheck 即可
+- Web 用 `wrangler types` 生成 `apps/web/cloudflare-env.d.ts`，Crawler 用 `cf workers types` 或 Cloudflare Vite 插件生成 `apps/crawler/.cloudflare/types/index.d.ts`。生成文件不提交到 Git。
+- `typecheck` 依赖 `cf-typegen`，绑定、兼容日期或 CLI 版本变化后直接跑 typecheck 即可
 - 远程图片只允许 `ehgt.org`（配置在 `next.config.ts` 的 `remotePatterns`）
 
 ### Next.js 注意
@@ -136,8 +143,8 @@ Crawler 使用 Zod 解析 Cheerio 提取的 HTML 数据，因为：
 ## Crawler 工作原理
 
 - 入口：`apps/crawler/src/index.ts`，通过 Cloudflare Queue 触发
-- 定时任务：`scheduled()` 按 cron 向队列投递消息，由 `queue()` 消费执行；目前有 toplist 抓取、gallery 详情更新、tags 翻译抓取、预览图尺寸同步四类，触发时间以 `apps/crawler/wrangler.jsonc` 的 `triggers.crons` 为准
-- 修改 `apps/crawler/wrangler.jsonc` 里的 cron 触发时间时，必须同步修改 `apps/crawler/src/index.ts` 中基于 `controller.cron` 的任务分发 `case`；否则 Wrangler 会按新时间触发 Worker，但代码不会把该 cron 映射到对应队列任务。
+- `scheduled()` 按 cron 向队列投递消息，由 `queue()` 消费执行。现有任务包括 toplist 抓取、gallery 详情更新、tags 翻译抓取和预览图尺寸同步。
+- 修改 `apps/crawler/cloudflare.config.ts` 的 `triggers.scheduled` 时，必须同步修改 `apps/crawler/src/index.ts` 中基于 `controller.cron` 的分发分支，否则对应任务不会入队。
 - 外部请求通过 `FetchProxy` Durable Object 代理，强制 APAC 出口
 - 遇到 451 + GB trace 时抛出 `AbortCrawlError` 停止运行
 - 使用 Cheerio 解析 HTML，批量 upsert 到 D1
@@ -145,7 +152,7 @@ Crawler 使用 Zod 解析 Cheerio 提取的 HTML 数据，因为：
 ## 运行时约束
 
 - Cloudflare Workers Edge Runtime：禁止 Node.js API（fs, crypto 回调等）
-- 数据库绑定名称 `DB`（配置在各应用的 `wrangler.jsonc`）
+- 数据库绑定名称 `DB`，配置在 `apps/web/wrangler.jsonc` 和 `apps/crawler/cloudflare.config.ts`
 - 始终用 `createDbClient(getCloudflareContext().env)` 创建数据库客户端
 
 ## 常见问题
