@@ -15,7 +15,7 @@
     "drizzle-zod": "^0.8.3"
   },
   "peerDependencies": {
-    "drizzle-orm": "^0.44.0",
+    "drizzle-orm": "^0.45.4",
     "zod": "^4.0.0"
   },
   "devDependencies": {

@@ -76,7 +76,11 @@
       ],
       "inputs": [
         "default",
-        "^default"
+        "^default",
+        {
+          "dependentTasksOutputFiles": "**/*",
+          "transitive": true
+        }
       ]
     },
     "@nx/js:tsc": {
@@ -91,5 +95,8 @@
       ]
     }
   },
-  "analytics": false
+  "analytics": false,
+  "affected": {
+    "legacy": true
+  }
 }

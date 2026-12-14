@@ -3,6 +3,7 @@
 - [ ] 本次先完成桌面网页版设计，再讨论移动端适配。
 
 ## 中优先级
+- [ ] 切换中英文时保留榜单日期和周期。例如从 `/zh?date=2026-12-13&period_type=month` 切换到英文，应继续显示同一天的月榜，当前会回到默认日榜。
 - [ ] 等 @opennextjs/cloudflare 支持 Next 16 Adapters API 后，将 `apps/web/middleware.ts` 迁移为 `proxy.ts`；当前 1.19.4 + Next 16.2.4 使用 `proxy.ts` preview 会报 `File server/middleware.js does not exist`，see also: https://github.com/opennextjs/opennextjs-cloudflare/issues/972, https://github.com/opennextjs/opennextjs-cloudflare/issues/962
 - [ ] 好好梳理一下对于 zod 的使用
 
@@ -10,6 +11,7 @@
 - [ ] 对数据库查询的缓存，从 F12 看，相同内容还是会重发请求
 - [ ] hover card 点击时会闪烁，用各种 ai 试了，都不行，以后慢慢研究，chakra-ui 的 hover card 似乎点击不会闪烁
 - [ ] 解决 dark mode 下刷新的闪烁问题 FOUC
+- [ ] 修复深色模式下刷新页面触发的 React #418。手动选择深色和跟随系统深色时，确保 `ThemeToggle` 服务端与客户端首次渲染的图标一致。
 - [ ] 多月整合的排行榜，推荐系统
 - [ ] 集成 Cloudflare Turnstile
 - [ ] 等 eslint-plugin-react 和 eslint-plugin-import 的稳定版原生支持 ESLint 10 后，升级 ESLint 及相关依赖，并验证全仓 lint
