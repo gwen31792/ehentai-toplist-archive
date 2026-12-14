@@ -620,10 +620,15 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
     manualPagination: false,
   })
 
+  // 没有存档时才禁用筛选；有存档但筛选无匹配时，用户仍需调整条件。
+  const hasArchive = data.length > 0
+  const filteredRowCount = table.getFilteredRowModel().rows.length
+
   return (
     <div className="mx-auto mt-6 w-full max-w-[95%]">
       <TableHeaderControls
         table={table}
+        filtersDisabled={!hasArchive}
         columnVisibility={effectiveColumnVisibility}
         selectedTags={selectedTags}
         extractedTags={extractedTags}
@@ -683,11 +688,14 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
             ))}
           </TableHeader>
           <TableBody>
-            {table.getFilteredRowModel().rows.length === 0
+            {filteredRowCount === 0
               ? (
-                  <TableRow>
-                    <TableCell colSpan={table.getVisibleLeafColumns().length} className="h-24 text-center">
-                      {t('noData')}
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell
+                      colSpan={table.getVisibleLeafColumns().length}
+                      className="h-36 text-center text-lg font-medium text-zinc-800 dark:text-zinc-200"
+                    >
+                      {hasArchive ? t('noMatchingGalleries') : t('noData')}
                     </TableCell>
                   </TableRow>
                 )
@@ -712,16 +720,18 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
         </Table>
       </div>
 
-      <TablePagination<QueryResponseItem>
-        // pageSize 变化后强制重建分页组件，避免旧页码和新分页大小短暂串状态。
-        key={`${effectivePageSize}-${pageIndex}-${table.getFilteredRowModel().rows.length}`}
-        table={table}
-        content={{
-          itemsPerPage: t('itemsPerPage'),
-          page: t('page'),
-          of: t('of'),
-        }}
-      />
+      {filteredRowCount > 0 && (
+        <TablePagination<QueryResponseItem>
+          // pageSize 变化后强制重建分页组件，避免旧页码和新分页大小短暂串状态。
+          key={`${effectivePageSize}-${pageIndex}-${filteredRowCount}`}
+          table={table}
+          content={{
+            itemsPerPage: t('itemsPerPage'),
+            page: t('page'),
+            of: t('of'),
+          }}
+        />
+      )}
     </div>
   )
 }

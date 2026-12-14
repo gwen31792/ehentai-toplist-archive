@@ -27,6 +27,7 @@ type TagFilterMode = 'or' | 'and'
 
 interface TableHeaderControlsProps<TData> {
   table: Table<TData>
+  filtersDisabled: boolean
   columnVisibility: VisibilityState
   selectedTags: Set<string>
   extractedTags: string[]
@@ -46,6 +47,7 @@ interface TableHeaderControlsProps<TData> {
 
 export function TableHeaderControls<TData>({
   table,
+  filtersDisabled,
   columnVisibility,
   selectedTags,
   extractedTags,
@@ -78,8 +80,8 @@ export function TableHeaderControls<TData>({
   const missingSelectedTypeLabel = missingSelectedTypeCount > 0
     ? ` +${missingSelectedTypeCount}`
     : ''
-  const hasActiveTypeFilter = missingSelectedTypeCount > 0
-    || (extractedTypes.length > 0 && selectedCurrentTypeCount !== extractedTypes.length)
+  const hasActiveTypeFilter = !filtersDisabled
+    && (missingSelectedTypeCount > 0 || selectedCurrentTypeCount !== extractedTypes.length)
   const typeFilterButtonLabel = hasActiveTypeFilter
     ? `${t('headers.gallery_type')} ${selectedCurrentTypeCount}/${extractedTypes.length}${missingSelectedTypeLabel}`
     : t('typeFilter')
@@ -97,8 +99,8 @@ export function TableHeaderControls<TData>({
     : ''
 
   // 当前数据存在筛选差异，或有跨数据集保留的缺失标签时，才把筛选数量外显到按钮上。
-  const hasActiveTagFilter = missingSelectedTagCount > 0
-    || (extractedTags.length > 0 && selectedCurrentTagCount !== extractedTags.length)
+  const hasActiveTagFilter = !filtersDisabled
+    && (missingSelectedTagCount > 0 || selectedCurrentTagCount !== extractedTags.length)
   const tagFilterButtonLabel = hasActiveTagFilter
     ? `${t('headers.tags')} ${selectedCurrentTagCount}/${extractedTags.length}${missingSelectedTagLabel}`
     : t('tagFilter')
@@ -136,8 +138,9 @@ export function TableHeaderControls<TData>({
           <PopoverTrigger asChild>
             <Button
               variant="outline"
+              disabled={filtersDisabled}
               className={cn(
-                'bg-zinc-50 dark:bg-zinc-800',
+                'bg-zinc-50 disabled:opacity-45 dark:bg-zinc-800',
                 hasActiveTypeFilter
                   ? 'border-zinc-400 bg-zinc-100 text-zinc-900 shadow-sm hover:bg-zinc-200 dark:border-zinc-500 dark:bg-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-700/80'
                   : null,
@@ -218,8 +221,9 @@ export function TableHeaderControls<TData>({
           <PopoverTrigger asChild>
             <Button
               variant="outline"
+              disabled={filtersDisabled}
               className={cn(
-                'bg-zinc-50 dark:bg-zinc-800',
+                'bg-zinc-50 disabled:opacity-45 dark:bg-zinc-800',
                 hasActiveTagFilter
                   ? 'border-zinc-400 bg-zinc-100 text-zinc-900 shadow-sm hover:bg-zinc-200 dark:border-zinc-500 dark:bg-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-700/80'
                   : null,
