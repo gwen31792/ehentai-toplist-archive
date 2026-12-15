@@ -1,4 +1,5 @@
-import { createDbClient } from '@ehentai-toplist-archive/db'
+import { createDbClient, galleriesTable } from '@ehentai-toplist-archive/db'
+import { sql } from 'drizzle-orm'
 
 export const NAMESPACE_ABBREVIATIONS: Record<string, string> = {
   artist: 'a',
@@ -24,6 +25,15 @@ export function getDbClient(env: Env): ReturnType<typeof createDbClient> {
   // 尝试使用旧 client 执行 I/O 操作会触发 "Cannot perform I/O on behalf of a different request" 错误。
   // 因此，必须每次都使用当前请求传入的 env 创建新的 client 实例。
   return createDbClient(env)
+}
+
+// 两个抓取任务可能先后更新同一画廊。缺值时跳过该字段，只有日期时保留同一天已知的时分。
+export function publishedTimeForUpdate(value: string | null) {
+  if (!value) return undefined
+  if (value.includes(' ')) return value
+
+  return sql`CASE WHEN ${galleriesTable.published_time} LIKE ${`${value} %`}
+    THEN ${galleriesTable.published_time} ELSE ${value} END`
 }
 
 export function getFetchStub(env: Env) {

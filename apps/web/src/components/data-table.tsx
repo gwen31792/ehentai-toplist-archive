@@ -543,7 +543,7 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
     columnHelper.accessor('published_time', {
       header: () => t('headers.published_time'),
       cell: info => <CellWrapper>{info.getValue()}</CellWrapper>,
-      size: 120,
+      size: 160,
     }),
     columnHelper.accessor('uploader', {
       header: () => t('headers.uploader'),

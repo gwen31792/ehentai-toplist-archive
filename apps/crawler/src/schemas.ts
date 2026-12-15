@@ -5,6 +5,15 @@ import { z } from 'zod'
 // 解析结果验证 Schemas
 // =============================================================================
 
+// 两种页面都沿用原站的 YYYY-MM-DD HH:mm。只提供日期时不补零点，也不做时区转换。
+const publishedTimeSchema = z.preprocess(
+  value => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') || null : value,
+  z.union([
+    dateStringSchema,
+    z.templateLiteral([dateStringSchema, ' ', z.iso.time({ precision: -1 })]),
+  ]).nullable(),
+)
+
 /**
  * 从 HTML 解析出的 gallery 数据验证
  * 比 galleryInsertSchema 更严格：必须有有效的 gallery_id 和 gallery_name
@@ -12,6 +21,7 @@ import { z } from 'zod'
 export const parsedGallerySchema = galleryInsertSchema.extend({
   gallery_id: z.number().int().positive('gallery_id must be positive'),
   gallery_name: z.string().min(1, 'gallery_name cannot be empty'),
+  published_time: publishedTimeSchema,
 })
 
 /**
@@ -42,7 +52,7 @@ export const crawlResultSchema = z.object({
 export const galleryDetailsSchema = z.object({
   tags: z.string().min(1).nullable(),
   galleryType: z.string().min(1).nullable(),
-  publishedTime: dateStringSchema.nullable(),
+  publishedTime: publishedTimeSchema,
   uploader: z.string().min(1).nullable(),
   galleryLength: z.number().int().positive().nullable(),
   rating: z.number().min(0).max(5).nullable(),

@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { parsedGallerySchema, parsedToplistItemSchema } from './schemas'
 import { getTagTranslationMap, translateTagsWithMap } from './tag-translation'
 import { AbortCrawlError, type CrawlResult, type GalleryItem, TemporaryBanError, type ToplistItem } from './types'
-import { delay, ehentaiFetch, getDbClient, logCloudflareExecutionInfo, NAMESPACE_ABBREVIATIONS, retryD1Operation } from './utils'
+import { delay, ehentaiFetch, getDbClient, logCloudflareExecutionInfo, NAMESPACE_ABBREVIATIONS, publishedTimeForUpdate, retryD1Operation } from './utils'
 
 export const CRAWL_QUEUE_MESSAGE = 'crawl-toplists'
 const RECOVERY_RETRY_DELAY_SECONDS = 3600
@@ -124,7 +124,6 @@ export async function parseToplistHtml(
         .find('div')
         .eq(2)
         .text()
-        .split(' ')[0]
       const gallery_length = parseInt(
         $(td_array[2])
           .find('div')
@@ -251,7 +250,7 @@ async function storeToplistData(env: Env, galleries: GalleryItem[], toplistItems
           gallery_type: gallery.gallery_type,
           tags: gallery.tags,
           tags_zh: gallery.tags_zh,
-          published_time: gallery.published_time,
+          published_time: publishedTimeForUpdate(gallery.published_time),
           uploader: gallery.uploader,
           gallery_length: gallery.gallery_length,
           points: gallery.points,

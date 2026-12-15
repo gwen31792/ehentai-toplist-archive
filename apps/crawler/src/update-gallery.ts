@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { type GalleryDetails, galleryDetailsSchema } from './schemas'
 import { translateTags } from './tag-translation'
 import { TemporaryBanError } from './types'
-import { delay, ehentaiFetch, getDbClient, NAMESPACE_ABBREVIATIONS, retryD1Operation } from './utils'
+import { delay, ehentaiFetch, getDbClient, NAMESPACE_ABBREVIATIONS, publishedTimeForUpdate, retryD1Operation } from './utils'
 
 export const UPDATE_GALLERY_MESSAGE = 'update-gallery'
 
@@ -145,7 +145,7 @@ export async function handleUpdateGallery(env: Env): Promise<void> {
             ...(details.tags && { tags: details.tags }),
             ...(tagsZh && { tags_zh: tagsZh }),
             ...(details.galleryType && { gallery_type: details.galleryType }),
-            ...(details.publishedTime && { published_time: details.publishedTime }),
+            published_time: publishedTimeForUpdate(details.publishedTime),
             ...(details.uploader && { uploader: details.uploader }),
             ...(details.galleryLength && { gallery_length: details.galleryLength }),
             ...(details.rating !== null && { rating: details.rating }),
@@ -191,8 +191,7 @@ function parseGalleryDetails(html: string, galleryId: number): GalleryDetails {
     const value = $(td).next('td.gdt2').text().trim()
 
     if (label === 'Posted:') {
-      // 只取年月日部分（前10个字符：YYYY-MM-DD）
-      publishedTime = value.substring(0, 10) || null
+      publishedTime = value || null
     }
 
     if (label === 'Length:') {

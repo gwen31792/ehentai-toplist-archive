@@ -3,6 +3,7 @@
 - [ ] 本次先完成桌面网页版设计，再讨论移动端适配。
 
 ## 中优先级
+- [x] 爬虫抓取画廊发布时间时保留小时和分钟。榜单页（`crawl-toplist.ts`）的 `.split(' ')[0]` 和详情页（`update-gallery.ts`）的 `.substring(0, 10)` 都只保留了日期。同步调整 `schemas.ts` 的校验，确认 `galleries.published_time` 和 `/api/data` 保留原站提供的时分。历史记录缺少时分时仍只显示日期。
 - [ ] 好好梳理一下对于 zod 的使用
 
 ## 低优先级
