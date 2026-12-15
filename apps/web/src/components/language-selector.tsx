@@ -32,9 +32,9 @@ export function LanguageSelector() {
       return
     }
 
-    // 触发路由切换，然后在 effect 中处理副作用
+    // usePathname 不含查询参数，切换语言时需保留当前榜单的日期和周期。
     startTransition(() => {
-      router.replace(pathname, { locale })
+      router.replace({ pathname, query: window.location.search }, { locale })
     })
   }
 
