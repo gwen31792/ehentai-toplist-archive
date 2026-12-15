@@ -2,6 +2,8 @@
 
 评估日期：2026-10-29（首次评估 2026-10-02，第二次 2026-10-28）· 评估对象：`apps/web`（Next.js 16.4.3 + React 19.3.1 + @opennextjs/cloudflare 1.20.13，wrangler 4.153.0）· 对照版本：vinext 1.4.0
 
+> **2026-12-15 更新**　语言路由已迁至 [apps/web/src/proxy.ts](../apps/web/src/proxy.ts)，与 `src/app` 同级。在 Next.js 16.5.1 和 OpenNext 1.21.0 的本地 Worker Preview 中，语言重定向和查询参数保留测试均已通过。下文提及的根目录 `middleware.ts` 是 10 月评估时的项目布局。
+
 ## 结论
 仍不建议现在把生产环境切到 vinext。上次排在最前面的 OpenNext 安全升级已在 a41223c 完成，Next.js 在 10-14 之后没有新的安全公告，现有生产环境不再有紧急问题，是否试跑 vinext 可以按自己的节奏来。不切的原因仍在 vinext 自身：README 仍不承诺能直接替换 Next.js，对生产使用的说法仍是谨慎使用；上次评估当天又发了 1.4.0，带 6 项行为变化；部署切流量时返回 503 的 #3623 也还开着（官方部署命令可以避开）。
 
@@ -89,7 +91,7 @@ npx @vinext/cloudflare deploy --warm-cache   # 部署到 Workers，并在切流�
 
 | 本项目用法 | vinext 下的情况 | 需要做什么 | 处理 |
 | --- | --- | --- | --- |
-| [middleware.ts](../apps/web/middleware.ts) 放在 `apps/web` 根目录，页面在 `src/app` | vinext 在 `src/app` 结构下只找 `src/proxy.*` 和 `src/middleware.*`，根目录的文件会被静默忽略；Next 16.4.3 仍能识别它（构建产物 `middleware-manifest.json` 里有）。忽略后 `/about` 这类无语言前缀的路径不再重定向到 `/en/about`，而是被当成 `[locale]=about`，由 layout 的 `notFound()` 返回 404（1.4 之前是 500）；`/` 不受影响（根页面自己做跳转） | 移到 `src/middleware.ts` 并改 `routing` 的引用路径，或直接改成 `src/proxy.ts`。这也是 Next 文档约定的位置（和 `app/` 同级），可以先在 OpenNext 下做 | 需改动 |
+| 评估时 `middleware.ts` 放在 `apps/web` 根目录，页面在 `src/app` | Next 16.4.3 能识别根目录的文件。vinext 在这种布局下只找 `src/proxy.*` 和 `src/middleware.*`。忽略语言路由后，`/about` 会被当成 `[locale]=about`，由 layout 的 `notFound()` 返回 404（1.4 之前是 500）。根页面自己做跳转，单测 `/` 发现不了这个问题 | 已迁至 `src/proxy.ts`，试跑 vinext 时复测 `/about` 的语言重定向 | 需实测 |
 | [tsconfig.json](../apps/web/tsconfig.json) 的 `paths`：`"react": ["./node_modules/@types/react"]`（monorepo 重构时加的） | vinext 会读 tsconfig 的 `paths`，把不带 `*` 的键转成锚定的 Vite `resolve.alias`，作用于所有 JS/TS 导入，只跳过 `next/*` 的几个 shim。`react` 不在跳过名单里，运行时的 `import 'react'` 会被改写到 `node_modules/@types/react`，而它的 `exports` 只有 `types` 条件，解析会失败。Next 下构建正常。这条结论来自 1.4.0 源码，未实际运行 vinext 验证 | 删掉这一项。已用覆盖 `paths` 的 tsconfig 跑过 `tsc --noEmit`：删掉后类型检查通过，`@types/react` 照常从 `node_modules` 解析。可以先在 OpenNext 下删 | 需改动 |
 | next-intl：6 个 client 组件使用其 hooks，结构为 Provider(client) → page(server) → client 组件 | `vinext check` 1.2.0 起标为支持。[#177](https://github.com/cloudflare/vinext/issues/177) 仍未关闭，但上游说明已由 [#3513](https://github.com/cloudflare/vinext/pull/3513) 修复，next-intl 官方 playground 和 App Router 示例在 vinext CI 的 Workers 生产构建上通过 | 在 `vite dev` 和生产构建（workerd）下实测中英文切换和这 6 个组件；`createNextIntlPlugin` 可去掉，vinext 会自动识别 `src/i18n/request.ts` | 需实测 |
 | [locale-html.tsx](../apps/web/src/components/locale-html.tsx)：根布局里由 client 组件渲染 `<html lang>`，locale 来自 `useParams` | vinext 的 `useParams` 在 App Router 下返回整条路由的参数，不按 segment 截断，和 Next 一致，所以在 `[locale]` 之上的根布局里也能拿到 locale。vinext 的测试里有 client 组件渲染 `<html>` 的用例（global-error、next-intl 示例的 not-found），但没有在根布局里这样做的 | 实测 SSR 输出的 `lang`、切换语言后 `lang` 是否更新、`ThemeToggle` 加的 `dark` class 是否保留 | 需实测 |
@@ -185,7 +187,6 @@ OpenNext 上的安全升级已经完成，下一步是在 OpenNext 下把迁移�
 
 - `@opennextjs/cloudflare` 升到 1.20.14，修复并发请求可能返回截断响应的问题
 - 删掉 `apps/web/tsconfig.json` 里的 `"react": ["./node_modules/@types/react"]`
-- 把 `middleware.ts` 移到 `src/`，或者直接重试 [todo.md](todo.md) 里的 `proxy.ts` 迁移（OpenNext 1.20.3 起实验性支持）
 - 验证 `pnpm nx typecheck web`、`pnpm nx build web`，在 preview 下检查首页、`/about` 的重定向、`/api/data` 和图片缓存
 
 第二步，开分支试跑 vinext。`vinext init` 不改源码、`next.config` 和 `tsconfig.json`，也不移除 Next.js 依赖；它会安装 `vite`、`@vitejs/plugin-rsc`、`react-server-dom-webpack` 等依赖（React 已满足下限，不会再升级），生成 `vite.config.ts`，添加 `*:vinext` 脚本。`apps/web` 里已有 `wrangler.jsonc`，要么保留 wrangler（先删掉其中的 `main` 和 `assets`），要么改用 `cloudflare.config.ts`（见兼容性对照）：
@@ -201,7 +202,7 @@ pnpm dlx vinext init --platform=cloudflare --ignore-wrangler-config
 
 试跑验证清单：
 
-- [ ] `middleware.ts` 移到 `src/` 后，`/about` 能重定向到 `/en/about`，无效路径返回 404
+- [ ] vinext 能识别 `src/proxy.ts`，默认语言下 `/about` 重定向到 `/en/about`，无效路径返回 404
 - [ ] tsconfig 里没有 `react` 映射，`vite dev` 下 `react` 正常解析
 - [ ] 中英文切换正常，6 个使用 next-intl 的 client 组件在 `vite dev` 下没有 intl context 报错
 - [ ] `<html lang>` 在 SSR 输出和切换语言后都正确，`ThemeToggle` 的 `dark` class 切换语言后保留

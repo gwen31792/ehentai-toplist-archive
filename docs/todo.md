@@ -3,7 +3,6 @@
 - [ ] 本次先完成桌面网页版设计，再讨论移动端适配。
 
 ## 中优先级
-- [ ] 等 @opennextjs/cloudflare 支持 Next 16 Adapters API 后，将 `apps/web/middleware.ts` 迁移为 `proxy.ts`；当前 1.19.4 + Next 16.2.4 使用 `proxy.ts` preview 会报 `File server/middleware.js does not exist`，see also: https://github.com/opennextjs/opennextjs-cloudflare/issues/972, https://github.com/opennextjs/opennextjs-cloudflare/issues/962
 - [ ] 好好梳理一下对于 zod 的使用
 
 ## 低优先级
