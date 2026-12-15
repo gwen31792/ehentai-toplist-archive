@@ -48,33 +48,35 @@ export function normalizeTablePreferences(value: unknown): TablePreferences {
     return defaultTablePreferences
   }
 
-  const pageSize = typeof value.pageSize === 'number'
-    ? value.pageSize
-    : defaultTablePreferences.pageSize
+  const pageSize = typeof value.pageSize === 'number' ? value.pageSize : defaultTablePreferences.pageSize
 
   const columnVisibility = isRecord(value.columnVisibility)
-    ? value.columnVisibility as VisibilityState
+    ? (value.columnVisibility as VisibilityState)
     : defaultTablePreferences.columnVisibility
 
   const columnSizing = isRecord(value.columnSizing)
-    ? value.columnSizing as ColumnSizingState
+    ? (value.columnSizing as ColumnSizingState)
     : defaultTablePreferences.columnSizing
 
-  const tagFilterMode = value.tagFilterMode === 'and' || value.tagFilterMode === 'or'
-    ? value.tagFilterMode
-    : defaultTablePreferences.tagFilterMode
+  const tagFilterMode =
+    value.tagFilterMode === 'and' || value.tagFilterMode === 'or'
+      ? value.tagFilterMode
+      : defaultTablePreferences.tagFilterMode
 
-  const preserveTagSelection = typeof value.preserveTagSelection === 'boolean'
-    ? value.preserveTagSelection
-    : defaultTablePreferences.preserveTagSelection
+  const preserveTagSelection =
+    typeof value.preserveTagSelection === 'boolean'
+      ? value.preserveTagSelection
+      : defaultTablePreferences.preserveTagSelection
 
-  const preserveTypeSelection = typeof value.preserveTypeSelection === 'boolean'
-    ? value.preserveTypeSelection
-    : defaultTablePreferences.preserveTypeSelection
+  const preserveTypeSelection =
+    typeof value.preserveTypeSelection === 'boolean'
+      ? value.preserveTypeSelection
+      : defaultTablePreferences.preserveTypeSelection
 
-  const useExhentaiGalleryLinks = typeof value.useExhentaiGalleryLinks === 'boolean'
-    ? value.useExhentaiGalleryLinks
-    : defaultTablePreferences.useExhentaiGalleryLinks
+  const useExhentaiGalleryLinks =
+    typeof value.useExhentaiGalleryLinks === 'boolean'
+      ? value.useExhentaiGalleryLinks
+      : defaultTablePreferences.useExhentaiGalleryLinks
 
   // 读取旧 cookie / 非完整对象时，缺失字段自动回退到默认值，避免配置升级后炸掉。
   return {
@@ -103,8 +105,7 @@ export function deserializeTablePreferences(value: string | undefined): TablePre
 
   try {
     return normalizeTablePreferences(JSON.parse(decodeURIComponent(value)))
-  }
-  catch {
+  } catch {
     return defaultTablePreferences
   }
 }

@@ -13,7 +13,7 @@
 - [ ] 修复深色模式下刷新页面触发的 React #418。手动选择深色和跟随系统深色时，确保 `ThemeToggle` 服务端与客户端首次渲染的图标一致。
 - [ ] 多月整合的排行榜，推荐系统
 - [ ] 集成 Cloudflare Turnstile
-- [ ] 等 eslint-plugin-react 和 eslint-plugin-import 的稳定版原生支持 ESLint 10 后，升级 ESLint 及相关依赖，并验证全仓 lint
+- [x] 改用 Oxlint 原生规则和 Oxfmt，完成全仓 lint 和格式检查，取消原 ESLint 10 升级计划。
 - [ ] 研究 Cloudflare Agent Readiness: https://blog.cloudflare.com/agent-readiness/
 
 ## 不准备做

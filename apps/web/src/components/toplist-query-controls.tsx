@@ -61,23 +61,14 @@ export function ToplistQueryControls({
 
   return (
     <div className="relative flex w-full flex-col items-center">
-      <div
-        className={cn(
-          'flex flex-wrap justify-center gap-4 transition-opacity',
-          isPending && 'opacity-75',
-        )}
-      >
+      <div className={cn('flex flex-wrap justify-center gap-4 transition-opacity', isPending && 'opacity-75')}>
         <DatePicker
           key={isPending ? 'pending' : 'ready'}
           dateString={currentDateString}
           onDateChange={handleDateChange}
           disabled={isPending}
         />
-        <TypeSelect
-          type={currentType}
-          onSelectChange={handleTypeChange}
-          disabled={isPending}
-        />
+        <TypeSelect type={currentType} onSelectChange={handleTypeChange} disabled={isPending} />
       </div>
       {/* pending 提示做成浮层，idle 时完全不占位，避免查询控件和表格之间留白。 */}
       <PendingStatusBadge show={isPending} text={pendingStatusT('updatingResults')} />

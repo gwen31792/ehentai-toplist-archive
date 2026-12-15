@@ -23,7 +23,7 @@ export function VirtualizedFilterList({
 }: VirtualizedFilterListProps) {
   'use no memo'
   const parentRef = useRef<HTMLDivElement>(null)
-  // eslint-disable-next-line react-hooks/incompatible-library
+  // oxlint-disable-next-line react/incompatible-library -- useVirtualizer 所在的组件已通过 use no memo 退出编译优化
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => parentRef.current,
@@ -43,10 +43,7 @@ export function VirtualizedFilterList({
   }
 
   return (
-    <div
-      ref={parentRef}
-      className="max-h-75 min-h-50 overflow-y-auto"
-    >
+    <div ref={parentRef} className="max-h-75 min-h-50 overflow-y-auto">
       <div
         style={{
           height: `${virtualizer.getTotalSize()}px`,
@@ -54,7 +51,7 @@ export function VirtualizedFilterList({
           position: 'relative',
         }}
       >
-        {virtualizer.getVirtualItems().map((virtualItem) => {
+        {virtualizer.getVirtualItems().map(virtualItem => {
           const item = items[virtualItem.index]
           return (
             <div
@@ -77,8 +74,7 @@ export function VirtualizedFilterList({
                   const newSelectedItems = new Set(selectedItems)
                   if (checked === true) {
                     newSelectedItems.add(item)
-                  }
-                  else {
+                  } else {
                     newSelectedItems.delete(item)
                   }
                   onSelectionChange(newSelectedItems)

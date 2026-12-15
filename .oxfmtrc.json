@@ -1,0 +1,43 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 120,
+  "tabWidth": 2,
+  "useTabs": false,
+  "semi": false,
+  "singleQuote": true,
+  "jsxSingleQuote": false,
+  "quoteProps": "consistent",
+  "trailingComma": "all",
+  "bracketSpacing": true,
+  "bracketSameLine": false,
+  "arrowParens": "avoid",
+  "experimentalOperatorPosition": "start",
+  "sortImports": {
+    "customGroups": [
+      { "groupName": "react-lib", "elementNamePattern": ["react"] },
+      { "groupName": "next-libs", "elementNamePattern": ["next/**"] }
+    ],
+    "groups": ["builtin", "react-lib", "next-libs", "external", "internal", "parent", "sibling", "index", "type", "unknown"],
+    "internalPattern": ["@/"],
+    "newlinesBetween": true,
+    "ignoreCase": true
+  },
+  "sortTailwindcss": {
+    "stylesheet": "./apps/web/src/app/globals.css",
+    "functions": ["cn", "clsx", "cva"]
+  },
+  "ignorePatterns": [
+    "**/*.{css,json,jsonc,md,yaml,yml}",
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/build/**",
+    "**/.next/**",
+    "**/coverage/**",
+    "**/src/components/ui/**",
+    "**/.nx/**",
+    "**/.open-next/**",
+    "**/.cloudflare/**",
+    "**/.wrangler/**",
+    "**/*.d.ts"
+  ]
+}

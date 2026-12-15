@@ -41,8 +41,7 @@ export default {
         case CRAWL_QUEUE_MESSAGE:
           try {
             await handleToplistCrawling(env)
-          }
-          catch (error) {
+          } catch (error) {
             console.error('Failed to process toplist crawling queue message.', error)
           }
           break
@@ -50,8 +49,7 @@ export default {
         case CRAWL_TAGS_TRANSLATION_MESSAGE:
           try {
             await handleTagsTranslationCrawling(env)
-          }
-          catch (error) {
+          } catch (error) {
             console.error('Failed to process tags translation crawling queue message.', error)
           }
           break
@@ -59,8 +57,7 @@ export default {
         case UPDATE_GALLERY_MESSAGE:
           try {
             await handleUpdateGallery(env)
-          }
-          catch (error) {
+          } catch (error) {
             console.error('Failed to process update gallery queue message.', error)
           }
           break
@@ -68,8 +65,7 @@ export default {
         case SYNC_PREVIEW_ASSETS_MESSAGE:
           try {
             await handleSyncPreviewAssets(env)
-          }
-          catch (error) {
+          } catch (error) {
             console.error('Failed to process preview asset sync queue message.', error)
           }
           break
@@ -103,8 +99,7 @@ export class FetchProxy implements DurableObject {
         statusText: resp.statusText,
         headers: resp.headers,
       })
-    }
-    catch (err) {
+    } catch (err) {
       console.error('FetchProxy error', err)
       return Response.json({ error: 'FetchProxy failed' }, { status: 502 })
     }

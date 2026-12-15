@@ -7,7 +7,14 @@ import { z } from 'zod'
 import { type GalleryDetails, galleryDetailsSchema } from './schemas'
 import { translateTags } from './tag-translation'
 import { TemporaryBanError } from './types'
-import { delay, ehentaiFetch, getDbClient, NAMESPACE_ABBREVIATIONS, publishedTimeForUpdate, retryD1Operation } from './utils'
+import {
+  delay,
+  ehentaiFetch,
+  getDbClient,
+  NAMESPACE_ABBREVIATIONS,
+  publishedTimeForUpdate,
+  retryD1Operation,
+} from './utils'
 
 export const UPDATE_GALLERY_MESSAGE = 'update-gallery'
 
@@ -27,10 +34,7 @@ export async function handleUpdateGallery(env: Env): Promise<void> {
     .where(
       and(
         isNotNull(galleriesTable.gallery_url),
-        or(
-          isNull(galleriesTable.updated_at),
-          lt(galleriesTable.updated_at, thresholdDate),
-        ),
+        or(isNull(galleriesTable.updated_at), lt(galleriesTable.updated_at, thresholdDate)),
       ),
     )
     .get()
@@ -45,10 +49,7 @@ export async function handleUpdateGallery(env: Env): Promise<void> {
     .where(
       and(
         isNotNull(galleriesTable.gallery_url),
-        or(
-          isNull(galleriesTable.updated_at),
-          lt(galleriesTable.updated_at, thresholdDate),
-        ),
+        or(isNull(galleriesTable.updated_at), lt(galleriesTable.updated_at, thresholdDate)),
       ),
     )
     .orderBy(asc(galleriesTable.updated_at))
@@ -72,7 +73,9 @@ export async function handleUpdateGallery(env: Env): Promise<void> {
       if (!response.ok) {
         // 如果画廊不存在 (404) 或已删除 (410)，更新 updated_at 以避免重复重试
         if (response.status === 404 || response.status === 410) {
-          console.warn(`Gallery ${gallery.gallery_id} is gone (${response.status}). Updating timestamp to skip future checks.`)
+          console.warn(
+            `Gallery ${gallery.gallery_id} is gone (${response.status}). Updating timestamp to skip future checks.`,
+          )
           // 使用当前时间更新，避免死循环
           await retryD1Operation(() =>
             db
@@ -80,8 +83,7 @@ export async function handleUpdateGallery(env: Env): Promise<void> {
               .set({ updated_at: new Date().toISOString().split('T')[0] })
               .where(eq(galleriesTable.gallery_id, gallery.gallery_id)),
           )
-        }
-        else {
+        } else {
           console.error(`Failed to fetch gallery page: ${response.status} ${response.statusText}`)
         }
 
@@ -112,15 +114,10 @@ export async function handleUpdateGallery(env: Env): Promise<void> {
       }
 
       // 验证解析出的数据
-      const parseResult = galleryDetailsSchema.safeParse(
-        parseGalleryDetails(html, gallery.gallery_id),
-      )
+      const parseResult = galleryDetailsSchema.safeParse(parseGalleryDetails(html, gallery.gallery_id))
 
       if (!parseResult.success) {
-        console.warn(
-          `Invalid gallery details for gallery ${gallery.gallery_id}:`,
-          z.flattenError(parseResult.error),
-        )
+        console.warn(`Invalid gallery details for gallery ${gallery.gallery_id}:`, z.flattenError(parseResult.error))
         // 验证失败时只更新 updated_at，避免写入无效数据
         await retryD1Operation(() =>
           db
@@ -158,8 +155,7 @@ export async function handleUpdateGallery(env: Env): Promise<void> {
 
       // 避免请求过快，等待 5 秒
       await delay(5000)
-    }
-    catch (error) {
+    } catch (error) {
       if (error instanceof TemporaryBanError) {
         console.warn('Update gallery task terminated early due to temporary IP ban.', error.context)
         return
@@ -205,12 +201,12 @@ function parseGalleryDetails(html: string, galleryId: number): GalleryDetails {
 
   const gdnDiv = $('#gdn')
   const uploaderText = gdnDiv.text().trim()
-  const uploader = uploaderText === '(Disowned)'
-    ? null
-    : (gdnDiv.find('a').first().text().trim() || null)
+  const uploader = uploaderText === '(Disowned)' ? null : gdnDiv.find('a').first().text().trim() || null
 
   // 查找文本以 "Torrent Download" 开头的 <a> 标签
-  const torrentLink = $('a').filter((_, a) => $(a).text().trim().startsWith('Torrent Download')).first()
+  const torrentLink = $('a')
+    .filter((_, a) => $(a).text().trim().startsWith('Torrent Download'))
+    .first()
   const onclick = torrentLink.attr('onclick')
   const torrentsUrl = onclick?.match(/https?:\/\/[^']+/)?.[0]?.replace(/&amp;/g, '&') || null
 
@@ -222,9 +218,7 @@ function parseGalleryDetails(html: string, galleryId: number): GalleryDetails {
   const ratingText = $('#rating_label').text().trim()
   const ratingMatch = ratingText.match(/Average:\s*(\d+(?:\.\d+)?)/)
   const ratingValue = ratingMatch ? Number(ratingMatch[1]) : null
-  const rating = ratingValue !== null && ratingValue >= 0 && ratingValue <= 5
-    ? ratingValue
-    : null
+  const rating = ratingValue !== null && ratingValue >= 0 && ratingValue <= 5 ? ratingValue : null
 
   const tags: string[] = []
   $('#taglist table tbody tr').each((_, tr) => {
@@ -238,7 +232,7 @@ function parseGalleryDetails(html: string, galleryId: number): GalleryDetails {
     const gtDivs = tagCell.find('div.gt')
     const gtlDivs = tagCell.find('div.gtl')
     const gtwDivs = tagCell.find('div.gtw')
-    const targetDivs = gtDivs.length > 0 ? gtDivs : (gtlDivs.length > 0 ? gtlDivs : gtwDivs)
+    const targetDivs = gtDivs.length > 0 ? gtDivs : gtlDivs.length > 0 ? gtlDivs : gtwDivs
 
     targetDivs.each((_, div) => {
       const tag = $(div).find('a').text().trim()

@@ -23,10 +23,10 @@ export interface PreviewAssetSyncStats {
   failed: number
 }
 
-type PreviewAssetSyncResult
-  = | { status: 'synced' }
-    | { status: 'failed', error: string }
-    | { status: 'skipped', reason: 'invalid-url' | 'stale-url' }
+type PreviewAssetSyncResult =
+  | { status: 'synced' }
+  | { status: 'failed'; error: string }
+  | { status: 'skipped'; reason: 'invalid-url' | 'stale-url' }
 
 interface PreviewAssetMetadata {
   width: number
@@ -69,11 +69,8 @@ function getPreviewAssetUrl(sourceUrl: string | null | undefined): string | null
 
   try {
     const url = new URL(normalized)
-    return url.protocol === 'http:' || url.protocol === 'https:'
-      ? normalized
-      : null
-  }
-  catch {
+    return url.protocol === 'http:' || url.protocol === 'https:' ? normalized : null
+  } catch {
     return null
   }
 }
@@ -94,9 +91,7 @@ export async function listGalleryPreviewAssetsToSync(
   const db = getDbClient(env)
 
   // 调用方传入异常 limit 时回落到默认批次，避免意外跑成无界查询。
-  const safeLimit = Number.isSafeInteger(limit) && limit > 0
-    ? limit
-    : PREVIEW_ASSET_BATCH_SIZE
+  const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? limit : PREVIEW_ASSET_BATCH_SIZE
 
   return retryD1Operation(() =>
     db
@@ -105,10 +100,7 @@ export async function listGalleryPreviewAssetsToSync(
         source_url: galleriesTable.preview_url,
       })
       .from(galleriesTable)
-      .leftJoin(
-        galleryPreviewAssetsTable,
-        eq(galleryPreviewAssetsTable.gallery_id, galleriesTable.gallery_id),
-      )
+      .leftJoin(galleryPreviewAssetsTable, eq(galleryPreviewAssetsTable.gallery_id, galleriesTable.gallery_id))
       .where(
         and(
           isNotNull(galleriesTable.preview_url),
@@ -160,26 +152,20 @@ async function runWithConcurrency<T>(
 ): Promise<void> {
   let nextIndex = 0
 
-  const workers = Array.from(
-    { length: Math.min(concurrency, items.length) },
-    async () => {
-      while (nextIndex < items.length) {
-        // JS Worker 单线程执行这段索引分配，先递增再 await，避免同一条任务被多个 worker 领取。
-        const item = items[nextIndex] as T
-        nextIndex += 1
-        await worker(item)
-      }
-    },
-  )
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (nextIndex < items.length) {
+      // JS Worker 单线程执行这段索引分配，先递增再 await，避免同一条任务被多个 worker 领取。
+      const item = items[nextIndex] as T
+      nextIndex += 1
+      await worker(item)
+    }
+  })
 
   await Promise.all(workers)
 }
 
 // 对传入的预览图 URL 执行一次完整探测；无效/过期/抓取失败会落库成终态，写库错误交给调用方记录。
-export async function syncGalleryPreviewAsset(
-  env: Env,
-  input: PreviewAssetInput,
-): Promise<PreviewAssetSyncResult> {
+export async function syncGalleryPreviewAsset(env: Env, input: PreviewAssetInput): Promise<PreviewAssetSyncResult> {
   const sourceUrl = getPreviewAssetSourceText(input.source_url)
 
   if (!sourceUrl) {
@@ -269,8 +255,7 @@ export async function syncGalleryPreviewAsset(
 
   try {
     metadata = await fetchPreviewAssetMetadata(env, previewAssetUrl)
-  }
-  catch (error) {
+  } catch (error) {
     const errorMessage = formatPreviewAssetError(error)
     const updatedAt = getCurrentTimestamp()
 
@@ -354,7 +339,7 @@ export async function handleSyncPreviewAssets(env: Env): Promise<PreviewAssetSyn
     return stats
   }
 
-  await runWithConcurrency(galleries, PREVIEW_ASSET_CONCURRENCY, async (gallery) => {
+  await runWithConcurrency(galleries, PREVIEW_ASSET_CONCURRENCY, async gallery => {
     try {
       const result = await syncGalleryPreviewAsset(env, gallery)
 
@@ -381,8 +366,7 @@ export async function handleSyncPreviewAssets(env: Env): Promise<PreviewAssetSyn
         reason: result.reason,
         batch_size: galleries.length,
       })
-    }
-    catch (error) {
+    } catch (error) {
       // 写入终态失败时不计入推进数量，避免用未落库结果触发续跑。
       console.error('Failed to persist gallery preview asset sync result.', {
         gallery_id: gallery.gallery_id,
@@ -404,8 +388,7 @@ export async function handleSyncPreviewAssets(env: Env): Promise<PreviewAssetSyn
       console.info('Re-enqueued preview asset sync for remaining backlog.', {
         delaySeconds: PREVIEW_ASSET_REQUEUE_DELAY_SECONDS,
       })
-    }
-    catch (error) {
+    } catch (error) {
       console.error('Failed to enqueue follow-up preview asset sync.', error)
     }
   }

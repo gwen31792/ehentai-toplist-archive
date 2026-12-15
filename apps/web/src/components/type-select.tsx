@@ -2,13 +2,7 @@
 
 import { useTranslations } from 'next-intl'
 
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { type PeriodType } from '@/lib/types'
 
 import type enMessages from '../../messages/en.json'
@@ -46,19 +40,11 @@ interface TypeSelectProps {
   disabled?: boolean
 }
 
-export function TypeSelect({
-  type,
-  onSelectChange,
-  disabled = false,
-}: TypeSelectProps) {
+export function TypeSelect({ type, onSelectChange, disabled = false }: TypeSelectProps) {
   const t = useTranslations('components.typeSelect')
 
   return (
-    <Select
-      value={type}
-      onValueChange={value => onSelectChange(value as PeriodType)}
-      disabled={disabled}
-    >
+    <Select value={type} onValueChange={value => onSelectChange(value as PeriodType)} disabled={disabled}>
       <SelectTrigger className="w-45 bg-zinc-50 dark:bg-zinc-800">
         <SelectValue placeholder={t('placeholder')} />
       </SelectTrigger>

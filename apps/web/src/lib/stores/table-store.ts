@@ -46,7 +46,18 @@ interface TableState {
   setHasHydrated: (hydrated: boolean) => void
 }
 
-function pickTablePreferences(state: Pick<TableState, 'pageSize' | 'columnVisibility' | 'columnSizing' | 'tagFilterMode' | 'preserveTagSelection' | 'preserveTypeSelection' | 'useExhentaiGalleryLinks'>): TablePreferences {
+function pickTablePreferences(
+  state: Pick<
+    TableState,
+    | 'pageSize'
+    | 'columnVisibility'
+    | 'columnSizing'
+    | 'tagFilterMode'
+    | 'preserveTagSelection'
+    | 'preserveTypeSelection'
+    | 'useExhentaiGalleryLinks'
+  >,
+): TablePreferences {
   return {
     pageSize: state.pageSize,
     columnVisibility: state.columnVisibility,
@@ -82,73 +93,91 @@ export const useTableStore = create<TableState>()(
       typeSelectionIntent: null,
       hasHydrated: false,
 
-      setPageSize: pageSize => set((state) => {
-        const nextPreferences = pickTablePreferences({
-          ...state,
-          pageSize,
-        })
-        writeTablePreferencesCookie(nextPreferences)
-        return { pageSize }
-      }),
-      setColumnVisibility: updaterOrValue => set((state) => {
-        const columnVisibility = typeof updaterOrValue === 'function'
-          ? updaterOrValue(state.columnVisibility)
-          : updaterOrValue
-        writeTablePreferencesCookie(pickTablePreferences({
-          ...state,
-          columnVisibility,
-        }))
-        return { columnVisibility }
-      }),
-      setColumnSizing: updaterOrValue => set((state) => {
-        const columnSizing = typeof updaterOrValue === 'function'
-          ? updaterOrValue(state.columnSizing)
-          : updaterOrValue
-        writeTablePreferencesCookie(pickTablePreferences({
-          ...state,
-          columnSizing,
-        }))
-        return { columnSizing }
-      }),
-      setTagFilterMode: mode => set((state) => {
-        writeTablePreferencesCookie(pickTablePreferences({
-          ...state,
-          tagFilterMode: mode,
-        }))
-        return { tagFilterMode: mode }
-      }),
-      setPreserveTagSelection: preserve => set((state) => {
-        writeTablePreferencesCookie(pickTablePreferences({
-          ...state,
-          preserveTagSelection: preserve,
-        }))
-        return {
-          preserveTagSelection: preserve,
-          tagSelectionIntent: preserve ? state.tagSelectionIntent : null,
-          tagSelectionIntentLocale: preserve ? state.tagSelectionIntentLocale : null,
-        }
-      }),
-      setPreserveTypeSelection: preserve => set((state) => {
-        writeTablePreferencesCookie(pickTablePreferences({
-          ...state,
-          preserveTypeSelection: preserve,
-        }))
-        return {
-          preserveTypeSelection: preserve,
-          typeSelectionIntent: preserve ? state.typeSelectionIntent : null,
-        }
-      }),
-      setUseExhentaiGalleryLinks: enabled => set((state) => {
-        writeTablePreferencesCookie(pickTablePreferences({
-          ...state,
-          useExhentaiGalleryLinks: enabled,
-        }))
-        return { useExhentaiGalleryLinks: enabled }
-      }),
-      setTagSelectionIntent: (intent, locale = null) => set({
-        tagSelectionIntent: intent,
-        tagSelectionIntentLocale: intent === null ? null : locale,
-      }),
+      setPageSize: pageSize =>
+        set(state => {
+          const nextPreferences = pickTablePreferences({
+            ...state,
+            pageSize,
+          })
+          writeTablePreferencesCookie(nextPreferences)
+          return { pageSize }
+        }),
+      setColumnVisibility: updaterOrValue =>
+        set(state => {
+          const columnVisibility =
+            typeof updaterOrValue === 'function' ? updaterOrValue(state.columnVisibility) : updaterOrValue
+          writeTablePreferencesCookie(
+            pickTablePreferences({
+              ...state,
+              columnVisibility,
+            }),
+          )
+          return { columnVisibility }
+        }),
+      setColumnSizing: updaterOrValue =>
+        set(state => {
+          const columnSizing =
+            typeof updaterOrValue === 'function' ? updaterOrValue(state.columnSizing) : updaterOrValue
+          writeTablePreferencesCookie(
+            pickTablePreferences({
+              ...state,
+              columnSizing,
+            }),
+          )
+          return { columnSizing }
+        }),
+      setTagFilterMode: mode =>
+        set(state => {
+          writeTablePreferencesCookie(
+            pickTablePreferences({
+              ...state,
+              tagFilterMode: mode,
+            }),
+          )
+          return { tagFilterMode: mode }
+        }),
+      setPreserveTagSelection: preserve =>
+        set(state => {
+          writeTablePreferencesCookie(
+            pickTablePreferences({
+              ...state,
+              preserveTagSelection: preserve,
+            }),
+          )
+          return {
+            preserveTagSelection: preserve,
+            tagSelectionIntent: preserve ? state.tagSelectionIntent : null,
+            tagSelectionIntentLocale: preserve ? state.tagSelectionIntentLocale : null,
+          }
+        }),
+      setPreserveTypeSelection: preserve =>
+        set(state => {
+          writeTablePreferencesCookie(
+            pickTablePreferences({
+              ...state,
+              preserveTypeSelection: preserve,
+            }),
+          )
+          return {
+            preserveTypeSelection: preserve,
+            typeSelectionIntent: preserve ? state.typeSelectionIntent : null,
+          }
+        }),
+      setUseExhentaiGalleryLinks: enabled =>
+        set(state => {
+          writeTablePreferencesCookie(
+            pickTablePreferences({
+              ...state,
+              useExhentaiGalleryLinks: enabled,
+            }),
+          )
+          return { useExhentaiGalleryLinks: enabled }
+        }),
+      setTagSelectionIntent: (intent, locale = null) =>
+        set({
+          tagSelectionIntent: intent,
+          tagSelectionIntentLocale: intent === null ? null : locale,
+        }),
       setTypeSelectionIntent: intent => set({ typeSelectionIntent: intent }),
       setHasHydrated: hydrated => set({ hasHydrated: hydrated }),
     }),
@@ -156,7 +185,7 @@ export const useTableStore = create<TableState>()(
       name: 'data-table-store',
       storage: createJSONStorage(() => localStorage),
       partialize: state => pickTablePreferences(state),
-      onRehydrateStorage: () => (state) => {
+      onRehydrateStorage: () => state => {
         if (state) {
           // 首次从 localStorage 恢复后，立刻补写 cookie，后续刷新才能让 SSR 直接命中用户偏好。
           writeTablePreferencesCookie(pickTablePreferences(state))
@@ -177,10 +206,9 @@ export function hydrateTableStoreOnce(): Promise<void> {
     return tableStoreHydrationPromise ?? Promise.resolve()
   }
 
-  tableStoreHydrationPromise ??= Promise.resolve(useTableStore.persist.rehydrate())
-    .finally(() => {
-      tableStoreHydrationPromise = undefined
-    })
+  tableStoreHydrationPromise ??= Promise.resolve(useTableStore.persist.rehydrate()).finally(() => {
+    tableStoreHydrationPromise = undefined
+  })
 
   return tableStoreHydrationPromise
 }

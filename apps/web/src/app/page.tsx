@@ -16,8 +16,7 @@ export default async function RootPage() {
   // 优先使用用户存储的偏好
   if (preferredLanguage && routing.locales.includes(preferredLanguage as Locale)) {
     locale = preferredLanguage as Locale
-  }
-  else if (acceptLanguage) {
+  } else if (acceptLanguage) {
     // 检测浏览器语言偏好
     const languages = acceptLanguage.split(',').map(lang => lang.split(';')[0].trim())
     for (const lang of languages) {

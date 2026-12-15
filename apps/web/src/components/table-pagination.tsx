@@ -6,13 +6,7 @@ import { Table } from '@tanstack/react-table'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 interface TablePaginationProps<T = unknown> {
   table: Table<T>
@@ -35,12 +29,10 @@ export function TablePagination<T = unknown>({
   return (
     <div className="mt-4 flex items-center justify-between">
       <div className="flex items-center space-x-2">
-        <span className="text-sm text-zinc-700 dark:text-zinc-300">
-          {content.itemsPerPage}
-        </span>
+        <span className="text-sm text-zinc-700 dark:text-zinc-300">{content.itemsPerPage}</span>
         <Select
           value={String(pageSize)}
-          onValueChange={(value) => {
+          onValueChange={value => {
             table.setPageSize(Number(value))
           }}
         >
@@ -71,13 +63,7 @@ export function TablePagination<T = unknown>({
           <ChevronLeft className="size-4" />
         </Button>
         <span className="text-sm text-zinc-700 dark:text-zinc-300">
-          {content.page}
-          {' '}
-          {table.getState().pagination.pageIndex + 1}
-          {' '}
-          {content.of}
-          {' '}
-          {table.getPageCount()}
+          {content.page} {table.getState().pagination.pageIndex + 1} {content.of} {table.getPageCount()}
         </span>
         <Button
           variant="outline"

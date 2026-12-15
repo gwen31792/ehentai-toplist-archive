@@ -78,7 +78,8 @@ export function LanguageSelector() {
           {locales.map(locale => (
             <button
               key={locale}
-              className={`block w-full px-4 py-2 text-left text-sm text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-700 ${currentLocale === locale ? 'bg-zinc-100 dark:bg-zinc-700' : ''
+              className={`block w-full px-4 py-2 text-left text-sm text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-700 ${
+                currentLocale === locale ? 'bg-zinc-100 dark:bg-zinc-700' : ''
               }`}
               onClick={() => selectLanguage(locale)}
               disabled={isPending}

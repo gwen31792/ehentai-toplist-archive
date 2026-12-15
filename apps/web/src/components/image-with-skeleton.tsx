@@ -14,9 +14,7 @@ interface ImageWithSkeletonProps {
 }
 
 function getPreviewAspectRatio(width: number | null, height: number | null): string {
-  return width && height && width > 0 && height > 0
-    ? `${width} / ${height}`
-    : '3 / 4'
+  return width && height && width > 0 && height > 0 ? `${width} / ${height}` : '3 / 4'
 }
 
 // 这部分确定是有缓存的，在本地测试时，可以看到首次 GET /_next/image，后续不会 GET /_next/image
@@ -28,9 +26,7 @@ export function ImageWithSkeleton({ src, alt, width, height, className }: ImageW
 
   return (
     <div className="relative w-full overflow-hidden" style={{ aspectRatio }}>
-      {!imageLoaded && (
-        <Skeleton className="absolute inset-0 size-full bg-gray-200 dark:bg-gray-700" />
-      )}
+      {!imageLoaded && <Skeleton className="absolute inset-0 size-full bg-gray-200 dark:bg-gray-700" />}
       <Image
         src={src}
         alt={alt}

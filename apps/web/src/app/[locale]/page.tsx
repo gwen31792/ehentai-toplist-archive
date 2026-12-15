@@ -8,10 +8,7 @@ import { LanguageSelector } from '@/components/language-selector'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { ToplistQueryControls } from '@/components/toplist-query-controls'
 import { Link } from '@/lib/navigation'
-import {
-  deserializeTablePreferences,
-  TABLE_PREFERENCES_COOKIE,
-} from '@/lib/table-preferences'
+import { deserializeTablePreferences, TABLE_PREFERENCES_COOKIE } from '@/lib/table-preferences'
 import { queryToplistItems, resolveToplistParams } from '@/lib/toplist-data'
 
 // 首页 server page：负责解析 URL、查询首屏数据，并把查询控件和表格拼装起来。
@@ -64,20 +61,14 @@ export default async function Home({ searchParams }: HomeProps) {
   // 查询条件一确定就启动 DB 查询，让它和翻译、cookie 准备并行。
   const initialDataPromise = queryToplistItems(selectedDateString, selectedType)
 
-  const [
-    t,
-    cookieStore,
-    initialData,
-  ] = await Promise.all([
+  const [t, cookieStore, initialData] = await Promise.all([
     pageTranslationsPromise,
     cookieStorePromise,
     initialDataPromise,
   ])
 
   // 首屏直接读取 cookie 里的表格偏好，让 SSR 和 hydration 前的客户端视图尽量一致。
-  const initialTablePreferences = deserializeTablePreferences(
-    cookieStore.get(TABLE_PREFERENCES_COOKIE)?.value,
-  )
+  const initialTablePreferences = deserializeTablePreferences(cookieStore.get(TABLE_PREFERENCES_COOKIE)?.value)
 
   return (
     <div className="flex min-h-[calc(100vh+50px)] flex-col items-center justify-start bg-zinc-100 transition-colors dark:bg-zinc-900">
@@ -87,16 +78,11 @@ export default async function Home({ searchParams }: HomeProps) {
         <ThemeToggle />
       </div>
       <div className="max-w-2xl px-4 py-8 text-center">
-        <h1 className="mb-4 text-4xl font-bold text-zinc-800 dark:text-zinc-200">
-          {t('title')}
-        </h1>
+        <h1 className="mb-4 text-4xl font-bold text-zinc-800 dark:text-zinc-200">{t('title')}</h1>
         <p className="text-lg font-medium text-zinc-600 dark:text-zinc-400">
           {t.rich('description', {
             link: chunks => (
-              <Link
-                href="/about"
-                className="link-hover-underline text-blue-600 dark:text-blue-400"
-              >
+              <Link href="/about" className="link-hover-underline text-blue-600 dark:text-blue-400">
                 {chunks}
               </Link>
             ),

@@ -41,14 +41,10 @@ type YearInput = string | number
  * @throws Error 如果年份不在支持范围内
  */
 export function getToplistItemsTableByYear(year: YearInput): ToplistItemsTable {
-  const yearNum = typeof year === 'string'
-    ? Number.parseInt(year.slice(0, 4), 10)
-    : year
+  const yearNum = typeof year === 'string' ? Number.parseInt(year.slice(0, 4), 10) : year
 
   if (!SUPPORTED_TOPLIST_YEARS.includes(yearNum as SupportedToplistYear)) {
-    throw new Error(
-      `Unsupported year: ${yearNum}. Must be one of: ${SUPPORTED_TOPLIST_YEARS.join(', ')}`,
-    )
+    throw new Error(`Unsupported year: ${yearNum}. Must be one of: ${SUPPORTED_TOPLIST_YEARS.join(', ')}`)
   }
 
   return toplistItemsTables[yearNum as SupportedToplistYear]

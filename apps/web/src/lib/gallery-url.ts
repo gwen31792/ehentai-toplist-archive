@@ -12,8 +12,7 @@ export function rewriteGalleryUrlForExhentai(galleryUrl: string, useExhentaiGall
 
     parsedUrl.host = 'exhentai.org'
     return parsedUrl.toString()
-  }
-  catch {
+  } catch {
     return galleryUrl
   }
 }

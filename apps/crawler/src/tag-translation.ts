@@ -13,10 +13,7 @@ function splitTags(tagsString: string | null): string[] {
 }
 
 // 从 KV 批量读取标签翻译，并先去重以减少不必要的读取次数。
-export async function getTagTranslationMap(
-  kv: KVNamespace,
-  tags: Iterable<string>,
-): Promise<Map<string, string>> {
+export async function getTagTranslationMap(kv: KVNamespace, tags: Iterable<string>): Promise<Map<string, string>> {
   const uniqueTags = [...new Set(Array.from(tags).filter(Boolean))]
   const translationMap = new Map<string, string>()
 
@@ -45,7 +42,7 @@ export function translateTagsWithMap(
     return null
   }
 
-  const translatedTags = tags.map((tag) => {
+  const translatedTags = tags.map(tag => {
     const translation = translationMap.get(tag)
     if (translation) {
       const colonIndex = tag.indexOf(':')
@@ -60,10 +57,7 @@ export function translateTagsWithMap(
 }
 
 // 单次翻译入口：内部会先读取 KV，再返回与原 tags 格式一致的翻译结果。
-export async function translateTags(
-  kv: KVNamespace,
-  tagsString: string | null,
-): Promise<string | null> {
+export async function translateTags(kv: KVNamespace, tagsString: string | null): Promise<string | null> {
   const tags = splitTags(tagsString)
 
   if (tags.length === 0) {

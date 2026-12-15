@@ -7,11 +7,8 @@ import { z } from 'zod'
 
 // 两种页面都沿用原站的 YYYY-MM-DD HH:mm。只提供日期时不补零点，也不做时区转换。
 const publishedTimeSchema = z.preprocess(
-  value => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') || null : value,
-  z.union([
-    dateStringSchema,
-    z.templateLiteral([dateStringSchema, ' ', z.iso.time({ precision: -1 })]),
-  ]).nullable(),
+  value => (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') || null : value),
+  z.union([dateStringSchema, z.templateLiteral([dateStringSchema, ' ', z.iso.time({ precision: -1 })])]).nullable(),
 )
 
 /**
@@ -68,22 +65,29 @@ export const galleryDetailsSchema = z.object({
  * GitHub Release API 响应验证
  */
 export const githubReleaseSchema = z.object({
-  assets: z.array(z.object({
-    name: z.string(),
-    browser_download_url: z.string().url(),
-  })),
+  assets: z.array(
+    z.object({
+      name: z.string(),
+      browser_download_url: z.string().url(),
+    }),
+  ),
 })
 
 /**
  * EhTagTranslation db.text.json 文件结构验证
  */
 export const tagDbSchema = z.object({
-  data: z.array(z.object({
-    namespace: z.string(),
-    data: z.record(z.string(), z.object({
-      name: z.string(),
-    })),
-  })),
+  data: z.array(
+    z.object({
+      namespace: z.string(),
+      data: z.record(
+        z.string(),
+        z.object({
+          name: z.string(),
+        }),
+      ),
+    }),
+  ),
 })
 
 // =============================================================================

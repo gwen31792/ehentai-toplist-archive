@@ -17,6 +17,11 @@ pnpm nx build web            # 生产构建
 pnpm nx lint web             # Lint 检查
 pnpm nx typecheck web        # 类型检查
 
+# 全仓检查和格式化
+pnpm nx run-many -t lint typecheck
+pnpm nx format:check --all   # Oxfmt 检查
+pnpm nx format:write --all   # Oxfmt 写入
+
 # Crawler
 pnpm nx dev crawler --mode=offline   # Vite + 本地绑定
 pnpm nx build crawler        # 构建纯后端 Worker
@@ -160,7 +165,7 @@ Crawler 使用 Zod 解析 Cheerio 提取的 HTML 数据，因为：
 - **数据为空**: 检查年份是否有对应分区表，确认 `period_type` 拼写
 - **TypeScript 报错**: `pnpm nx cf-typegen <project>` 重新生成 Cloudflare 类型
 - **db 包修改后未生效**: `pnpm nx build db`
-- **ESLint 配置**: `eslint.config.js`
+- **代码检查与格式化**：Oxlint 只使用 `.oxlintrc.json` 中的原生规则。Oxfmt 根据 `.oxfmtrc.json` 处理排版、导入分组和 Tailwind 类名排序。
 
 ## 关键文件
 

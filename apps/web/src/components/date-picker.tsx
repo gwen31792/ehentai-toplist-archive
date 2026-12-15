@@ -9,11 +9,7 @@ import { useLocale } from 'next-intl'
 
 import { Button } from '@/components/ui/button'
 import { Calendar } from '@/components/ui/calendar'
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 
 const localeMap = {
   en: enUS,
@@ -50,11 +46,7 @@ function toDateString(date: Date): string {
   return `${year}-${month}-${day}`
 }
 
-export function DatePicker({
-  dateString,
-  onDateChange,
-  disabled = false,
-}: DatePickerProps) {
+export function DatePicker({ dateString, onDateChange, disabled = false }: DatePickerProps) {
   const locale = useLocale() as DatePickerLocale
   const [open, setOpen] = useState(false)
   const today = toCalendarDate(getUtcTodayString())
@@ -86,17 +78,13 @@ export function DatePicker({
           {formattedDate}
         </Button>
       </PopoverTrigger>
-      <PopoverContent
-        className="w-auto bg-zinc-50 p-0 dark:bg-zinc-800"
-        side="bottom"
-        align="start"
-      >
+      <PopoverContent className="w-auto bg-zinc-50 p-0 dark:bg-zinc-800" side="bottom" align="start">
         <Calendar
           mode="single"
           selected={selectedDate}
           captionLayout="dropdown"
           required={true} // 防止取消点击传输 undefined 日期
-          onSelect={(newDate) => {
+          onSelect={newDate => {
             if (!disabled && newDate && newDate <= today) {
               setMonth(newDate) // 同步更新月份显示
               setOpen(false)
@@ -107,10 +95,7 @@ export function DatePicker({
           onMonthChange={setMonth}
           startMonth={new Date(2023, 10, 15)} // 2023-11-15
           endMonth={today}
-          disabled={[
-            { after: today },
-            { before: new Date(2023, 10, 15) },
-          ]}
+          disabled={[{ after: today }, { before: new Date(2023, 10, 15) }]}
           locale={datePickerLocale}
           fixedWeeks
         />

@@ -16,8 +16,7 @@ export function prioritizeSelectedItems(items: string[], selectedItems: Set<stri
   for (const item of items) {
     if (selectedItems.has(item)) {
       selected.push(item)
-    }
-    else {
+    } else {
       unselected.push(item)
     }
   }
@@ -28,14 +27,14 @@ export function prioritizeSelectedItems(items: string[], selectedItems: Set<stri
 // selectedItems 可以有当前榜单外的保留项，extractedItems 只代表当前榜单完整候选列表；
 // 这个判断只关心当前榜单中的值是否全部被选中，不要求 selectedItems 刚好等于 extractedItems。
 export function areAllCurrentItemsSelected(selectedItems: Set<string>, extractedItems: string[]): boolean {
-  return extractedItems.length > 0
-    && getSelectedCurrentItemCount(selectedItems, extractedItems) === extractedItems.length
+  return (
+    extractedItems.length > 0 && getSelectedCurrentItemCount(selectedItems, extractedItems) === extractedItems.length
+  )
 }
 
 // 这里要求“当前榜单全选”且“没有额外保留项”，用于识别无需保存显式筛选意图的普通全选状态。
 export function areAllAndOnlyCurrentItemsSelected(selectedItems: Set<string>, extractedItems: string[]): boolean {
-  return areAllCurrentItemsSelected(selectedItems, extractedItems)
-    && selectedItems.size === extractedItems.length
+  return areAllCurrentItemsSelected(selectedItems, extractedItems) && selectedItems.size === extractedItems.length
 }
 
 // selectedTags 是用户当前筛选意图，开启“保留标签筛选”后可能包含当前榜单不存在的历史标签；

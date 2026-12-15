@@ -20,7 +20,7 @@ export async function handleTagsTranslationCrawling(env: Env): Promise<void> {
  * 获取标签翻译数据库
  * @returns 返回 key-value pairs 数组，每个对象包含 key 和 value 字段
  */
-export async function fetchTagsTranslationDb(env: Env): Promise<Array<{ key: string, value: string }>> {
+export async function fetchTagsTranslationDb(env: Env): Promise<Array<{ key: string; value: string }>> {
   console.log('Tags translation crawling task started.')
 
   const githubPat = env.GITHUB_PAT
@@ -32,16 +32,13 @@ export async function fetchTagsTranslationDb(env: Env): Promise<Array<{ key: str
 
   try {
     // 获取最新的 release 信息
-    const releaseResponse = await fetch(
-      'https://api.github.com/repos/EhTagTranslation/Database/releases/latest',
-      {
-        headers: {
-          'Authorization': `Bearer ${githubPat}`,
-          'Accept': 'application/vnd.github+json',
-          'User-Agent': 'ehentai-toplist-archive-crawler',
-        },
+    const releaseResponse = await fetch('https://api.github.com/repos/EhTagTranslation/Database/releases/latest', {
+      headers: {
+        'Authorization': `Bearer ${githubPat}`,
+        'Accept': 'application/vnd.github+json',
+        'User-Agent': 'ehentai-toplist-archive-crawler',
       },
-    )
+    })
 
     if (!releaseResponse.ok) {
       const errorText = await releaseResponse.text()
@@ -101,7 +98,7 @@ export async function fetchTagsTranslationDb(env: Env): Promise<Array<{ key: str
     // 排除 namespace 为 'rows' 的对象
     const keyValuePairs = tagDb.data
       .filter(item => item.namespace !== 'rows')
-      .flatMap((item) => {
+      .flatMap(item => {
         const namespace = item.namespace
         const prefix = NAMESPACE_ABBREVIATIONS[namespace] ?? namespace
 
@@ -121,8 +118,7 @@ export async function fetchTagsTranslationDb(env: Env): Promise<Array<{ key: str
       const existing = map.get(pair.key)
       if (existing) {
         existing.push(pair.value)
-      }
-      else {
+      } else {
         map.set(pair.key, [pair.value])
       }
       return map
@@ -151,13 +147,11 @@ export async function fetchTagsTranslationDb(env: Env): Promise<Array<{ key: str
       console.log(`Final key-value pairs count: ${filteredPairs.length}`)
 
       return filteredPairs
-    }
-    else {
+    } else {
       console.log('✓ No duplicate keys with different values found')
       return keyValuePairs
     }
-  }
-  catch (error) {
+  } catch (error) {
     console.error('Error in fetchTagsTranslationDb:', error)
     throw error
   }
@@ -175,7 +169,7 @@ export async function fetchTagsTranslationDb(env: Env): Promise<Array<{ key: str
  */
 export async function saveToCloudflareKV(
   env: Env,
-  keyValuePairs: Array<{ key: string, value: string }>,
+  keyValuePairs: Array<{ key: string; value: string }>,
 ): Promise<void> {
   // 检查环境变量
   if (!env.KV) {
@@ -187,7 +181,8 @@ export async function saveToCloudflareKV(
   const namespaceId = env.KV_NAMESPACE_ID
 
   if (!apiToken || !accountId || !namespaceId) {
-    const error = 'Missing required environment variables: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, or KV_NAMESPACE_ID'
+    const error =
+      'Missing required environment variables: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, or KV_NAMESPACE_ID'
     console.error(error)
     throw new Error(error)
   }
@@ -196,14 +191,17 @@ export async function saveToCloudflareKV(
 
   // 步骤 1: 批量读取现有的 KV 数据
   console.log('Step 1: Reading existing KV values...')
-  const existingValues = await batchReadKV(env.KV, keyValuePairs.map(p => p.key))
+  const existingValues = await batchReadKV(
+    env.KV,
+    keyValuePairs.map(p => p.key),
+  )
   console.log(`Read ${existingValues.size} existing values from KV`)
 
   // 步骤 2: 对比差异，找出需要写入的键值对
   console.log('Step 2: Comparing differences...')
 
   // 使用 filter 一次性过滤出需要写入的数据
-  const pairsToWrite = keyValuePairs.filter((pair) => {
+  const pairsToWrite = keyValuePairs.filter(pair => {
     const existingValue = existingValues.get(pair.key)
     // 如果 KV 中不存在该键，或者值不同，则需要写入
     return existingValue === undefined || existingValue !== pair.value
@@ -233,10 +231,7 @@ export async function saveToCloudflareKV(
  * @param keys 要读取的键数组
  * @returns Map<key, value>，如果键不存在则不包含在 Map 中
  */
-async function batchReadKV(
-  kv: KVNamespace,
-  keys: string[],
-): Promise<Map<string, string>> {
+async function batchReadKV(kv: KVNamespace, keys: string[]): Promise<Map<string, string>> {
   const result = new Map<string, string>()
 
   // KV 批量读取每次最多 100 个键
@@ -261,8 +256,7 @@ async function batchReadKV(
       }
 
       console.log(`Read batch ${batchIndex}/${totalBatches}: ${batchResult.size} values`)
-    }
-    catch (error) {
+    } catch (error) {
       console.error(`Error reading batch ${batchIndex}:`, error)
       throw error
     }
@@ -284,7 +278,7 @@ async function batchWriteKV(
   apiToken: string,
   accountId: string,
   namespaceId: string,
-  pairs: Array<{ key: string, value: string }>,
+  pairs: Array<{ key: string; value: string }>,
 ): Promise<void> {
   // 创建 Cloudflare 客户端
   const client = new Cloudflare({
@@ -309,12 +303,10 @@ async function batchWriteKV(
 
       if (response) {
         console.log(`Write batch ${batchIndex}/${totalBatches}: ${response.successful_key_count} keys updated`)
-      }
-      else {
+      } else {
         console.log(`Write batch ${batchIndex}/${totalBatches}: completed (no response data)`)
       }
-    }
-    catch (error) {
+    } catch (error) {
       console.error(`Error writing batch ${batchIndex}:`, error)
       throw error
     }

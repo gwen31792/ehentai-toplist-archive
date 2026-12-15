@@ -15,7 +15,7 @@ export function ThemeToggle() {
   // 初始化时应用主题
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在组件挂载时运行一次
+    // oxlint-disable-next-line react/exhaustive-deps -- 只在组件挂载时运行一次
   }, [])
 
   const toggleDarkMode = () => {

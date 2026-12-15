@@ -30,7 +30,17 @@
 
 **两个项目都保留了原有的远程 D1 开发绑定。** `--mode=offline` 仅适用于 Crawler，关闭 Vite 的远程绑定后仍需避免触发真实抓取任务。
 
-类型检查和 Lint 可用 `pnpm nx run-many -t typecheck lint`。仅预演 Crawler 部署时使用以下命令，不会上传 Worker。
+### 代码检查与格式化
+
+- `pnpm nx run-many -t lint typecheck` 运行 [Oxlint 原生规则](../.oxlintrc.json)和 TypeScript 类型检查。React 和 Next.js 规则仅应用于 Web。
+- `pnpm nx format:check --all` 检查格式，`pnpm nx format:write --all` 按 [Oxfmt 配置](../.oxfmtrc.json)格式化 JS/TS 源码、分组导入并排序 Tailwind 类名。两种工具都跳过 shadcn/ui 和生成文件。
+- `pnpm --dir apps/web run lint:fix` 自动修复并格式化 Web 的 `src`。VS Code 使用 `oxc.oxc-vscode` 扩展。
+
+检查导入时需同时运行类型检查。单独运行 Oxlint 可能漏掉无效路径和错误的 TypeScript 命名导入。Oxfmt 排序时不会检查 Tailwind 类名是否存在或相互冲突。
+
+### Crawler 部署预演
+
+以下命令不会上传 Worker。
 
 ```sh
 pnpm nx build db

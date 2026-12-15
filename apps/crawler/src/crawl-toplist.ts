@@ -7,7 +7,15 @@ import { z } from 'zod'
 import { parsedGallerySchema, parsedToplistItemSchema } from './schemas'
 import { getTagTranslationMap, translateTagsWithMap } from './tag-translation'
 import { AbortCrawlError, type CrawlResult, type GalleryItem, TemporaryBanError, type ToplistItem } from './types'
-import { delay, ehentaiFetch, getDbClient, logCloudflareExecutionInfo, NAMESPACE_ABBREVIATIONS, publishedTimeForUpdate, retryD1Operation } from './utils'
+import {
+  delay,
+  ehentaiFetch,
+  getDbClient,
+  logCloudflareExecutionInfo,
+  NAMESPACE_ABBREVIATIONS,
+  publishedTimeForUpdate,
+  retryD1Operation,
+} from './utils'
 
 export const CRAWL_QUEUE_MESSAGE = 'crawl-toplists'
 const RECOVERY_RETRY_DELAY_SECONDS = 3600
@@ -81,8 +89,7 @@ export async function crawlToplistPage(env: Env, period_type: PeriodType, url: s
     }
     const { galleries, toplistItems } = await parseToplistHtml(data, period_type, null)
     await storeToplistData(env, galleries, toplistItems)
-  }
-  catch (error) {
+  } catch (error) {
     console.error('Error fetching toplist:', error)
 
     if (error instanceof AbortCrawlError || error instanceof TemporaryBanError) {
@@ -106,42 +113,18 @@ export async function parseToplistHtml(
     if (index >= 2 && index <= 51) {
       const td_array = $(element).find('td')
 
-      const rank = parseInt(
-        $(td_array[0]).find('p').first().text().substring(1),
-        10,
-      )
-      const points = parseInt(
-        $(td_array[0]).find('p').eq(1).text().replace(/,/g, ''),
-        10,
-      )
+      const rank = parseInt($(td_array[0]).find('p').first().text().substring(1), 10)
+      const points = parseInt($(td_array[0]).find('p').eq(1).text().replace(/,/g, ''), 10)
       const gallery_type = $(td_array[1]).find('div').first().text()
       const gallery_name = $(td_array[2]).find('img').attr('alt') || ''
       const preview_url = $(td_array[2]).find('img').attr('src') || ''
-      const published_time = $(td_array[2])
-        .find('div')
-        .find('div')
-        .eq(1)
-        .find('div')
-        .eq(2)
-        .text()
+      const published_time = $(td_array[2]).find('div').find('div').eq(1).find('div').eq(2).text()
       const gallery_length = parseInt(
-        $(td_array[2])
-          .find('div')
-          .find('div')
-          .eq(1)
-          .find('div')
-          .eq(3)
-          .text()
-          .match(/\d+/)?.[0] || '0',
+        $(td_array[2]).find('div').find('div').eq(1).find('div').eq(3).text().match(/\d+/)?.[0] || '0',
         10,
       )
 
-      const popUp = $(td_array[2])
-        .find('div')
-        .eq(4)
-        .find('div')
-        .eq(1)
-        .attr('onclick')
+      const popUp = $(td_array[2]).find('div').eq(4).find('div').eq(1).attr('onclick')
       const gallery_id = parseInt(popUp?.match(/gid=(\d+)/)?.[1] || '0', 10)
       const torrentToken = popUp?.match(/&t=([0-9a-f]+)/)?.[1] || ''
       const torrents_url = `https://e-hentai.org/gallerytorrents.php?gid=${gallery_id}&t=${torrentToken}`
@@ -151,7 +134,7 @@ export async function parseToplistHtml(
       const $divTags = $(td_array[3]).find('div').eq(1).find('div')
       const tags = $divTags
         .toArray()
-        .map((el) => {
+        .map(el => {
           const $tag = $(el)
           return normalizeToplistTag($tag.attr('title'), $tag.text())
         })
@@ -171,8 +154,7 @@ export async function parseToplistHtml(
         const dayStr = day < 10 ? '0' + day : day
 
         list_date = `${year}-${monthStr}-${dayStr}`
-      }
-      else {
+      } else {
         list_date = date
       }
 
@@ -193,8 +175,7 @@ export async function parseToplistHtml(
 
       if (galleryResult.success) {
         galleries.push(galleryResult.data)
-      }
-      else {
+      } else {
         console.warn(`Invalid gallery data at rank ${rank}:`, z.flattenError(galleryResult.error))
       }
 
@@ -208,8 +189,7 @@ export async function parseToplistHtml(
 
       if (toplistResult.success) {
         toplist_items.push(toplistResult.data)
-      }
-      else {
+      } else {
         console.warn(`Invalid toplist item at rank ${rank}:`, z.flattenError(toplistResult.error))
       }
     }
@@ -243,24 +223,27 @@ async function storeToplistData(env: Env, galleries: GalleryItem[], toplistItems
     }))
 
     const galleryStatements = galleriesWithMetadata.map(gallery =>
-      db.insert(galleriesTable).values(gallery).onConflictDoUpdate({
-        target: galleriesTable.gallery_id,
-        set: {
-          gallery_name: gallery.gallery_name,
-          gallery_type: gallery.gallery_type,
-          tags: gallery.tags,
-          tags_zh: gallery.tags_zh,
-          published_time: publishedTimeForUpdate(gallery.published_time),
-          uploader: gallery.uploader,
-          gallery_length: gallery.gallery_length,
-          points: gallery.points,
-          torrents_url: gallery.torrents_url,
-          preview_url: gallery.preview_url,
-          gallery_url: gallery.gallery_url,
-        },
-        // updated_at 非空表示详情页任务已经接管过，避免用榜单页少量 tags 降级覆盖完整数据。
-        where: isNull(galleriesTable.updated_at),
-      }),
+      db
+        .insert(galleriesTable)
+        .values(gallery)
+        .onConflictDoUpdate({
+          target: galleriesTable.gallery_id,
+          set: {
+            gallery_name: gallery.gallery_name,
+            gallery_type: gallery.gallery_type,
+            tags: gallery.tags,
+            tags_zh: gallery.tags_zh,
+            published_time: publishedTimeForUpdate(gallery.published_time),
+            uploader: gallery.uploader,
+            gallery_length: gallery.gallery_length,
+            points: gallery.points,
+            torrents_url: gallery.torrents_url,
+            preview_url: gallery.preview_url,
+            gallery_url: gallery.gallery_url,
+          },
+          // updated_at 非空表示详情页任务已经接管过，避免用榜单页少量 tags 降级覆盖完整数据。
+          where: isNull(galleriesTable.updated_at),
+        }),
     )
 
     // 分批写入以避免 D1 超时
@@ -270,9 +253,8 @@ async function storeToplistData(env: Env, galleries: GalleryItem[], toplistItems
       try {
         // cloudflare workers subrequest limit is 1000
         // 所以不能一条一条发请求，打包起来发能解决这个问题
-        await retryD1Operation(() => db.batch(batch as [typeof batch[number], ...typeof batch[number][]]))
-      }
-      catch (error) {
+        await retryD1Operation(() => db.batch(batch as [(typeof batch)[number], ...(typeof batch)[number][]]))
+      } catch (error) {
         // 注意：D1 超时错误（如 "D1 DB storage operation exceeded timeout"）通常是假阳性。
         // D1 的超时只影响客户端等待响应，实际写入操作可能已在后台完成并持久化。
         if (error instanceof DrizzleQueryError) {
@@ -281,9 +263,11 @@ async function storeToplistData(env: Env, galleries: GalleryItem[], toplistItems
             error,
             error.cause,
           )
-        }
-        else {
-          console.error(`Failed to batch upsert galleries (batch ${Math.floor(i / GALLERY_BATCH_SIZE) + 1}, ${batch.length} items):`, error)
+        } else {
+          console.error(
+            `Failed to batch upsert galleries (batch ${Math.floor(i / GALLERY_BATCH_SIZE) + 1}, ${batch.length} items):`,
+            error,
+          )
         }
       }
     }
@@ -296,15 +280,12 @@ async function storeToplistData(env: Env, galleries: GalleryItem[], toplistItems
 
     try {
       table = getToplistItemsTableByYear(toplistItems[0].list_date)
-    }
-    catch (error) {
+    } catch (error) {
       console.error(`Unable to resolve toplist table for date ${toplistItems[0].list_date}:`, error)
       return
     }
 
-    const toplistStatements = toplistItems.map(item =>
-      db.insert(table).values(item).onConflictDoNothing(),
-    )
+    const toplistStatements = toplistItems.map(item => db.insert(table).values(item).onConflictDoNothing())
 
     // 分批写入以避免 D1 超时
     for (let i = 0; i < toplistStatements.length; i += TOPLIST_BATCH_SIZE) {
@@ -312,9 +293,8 @@ async function storeToplistData(env: Env, galleries: GalleryItem[], toplistItems
       if (batch.length === 0) continue
       const sample = toplistItems[0]
       try {
-        await retryD1Operation(() => db.batch(batch as [typeof batch[number], ...typeof batch[number][]]))
-      }
-      catch (error) {
+        await retryD1Operation(() => db.batch(batch as [(typeof batch)[number], ...(typeof batch)[number][]]))
+      } catch (error) {
         // 注意：D1 超时错误（如 "D1 DB storage operation exceeded timeout"）通常是假阳性。
         // D1 的超时只影响客户端等待响应，实际写入操作可能已在后台完成并持久化。
         // 由于使用了 onConflictDoNothing()，即使重试也不会导致数据重复。
@@ -324,8 +304,7 @@ async function storeToplistData(env: Env, galleries: GalleryItem[], toplistItems
             error,
             error.cause,
           )
-        }
-        else {
+        } else {
           console.error(
             `Failed to batch insert toplist items (batch ${Math.floor(i / TOPLIST_BATCH_SIZE) + 1}, ${batch.length} items) for ${sample?.list_date ?? 'unknown date'} (${sample?.period_type ?? 'unknown period'}):`,
             error,
@@ -368,8 +347,7 @@ export async function handleToplistCrawling(env: Env): Promise<void> {
         await delay(5000)
       }
     }
-  }
-  catch (error) {
+  } catch (error) {
     if (error instanceof TemporaryBanError) {
       console.warn('Toplist crawling halted due to temporary IP ban; scheduling retry.', error.context)
       try {
@@ -379,8 +357,7 @@ export async function handleToplistCrawling(env: Env): Promise<void> {
         console.info('Re-enqueued toplist crawl after temporary ban.', {
           delaySeconds: RECOVERY_RETRY_DELAY_SECONDS,
         })
-      }
-      catch (enqueueError) {
+      } catch (enqueueError) {
         console.error('Failed to enqueue toplist crawl retry after temporary ban.', enqueueError)
       }
       return

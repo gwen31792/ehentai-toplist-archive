@@ -35,33 +35,27 @@ export function resolveToplistParams({
   const parsedDate = parseDate(dateParam)
 
   return {
-    selectedDateString: validateDateRange(parsedDate) && dateParam
-      ? dateParam
-      : getUtcTodayDateString(),
+    selectedDateString: validateDateRange(parsedDate) && dateParam ? dateParam : getUtcTodayDateString(),
     selectedType: validatePeriodType(periodTypeParam),
   }
 }
 
-export async function queryToplistItems(
-  listDate: string,
-  periodType: PeriodType,
-): Promise<QueryResponseItem[]> {
+export async function queryToplistItems(listDate: string, periodType: PeriodType): Promise<QueryResponseItem[]> {
   const toplistItemsTable = getToplistItemsTableByYear(listDate)
   const db = createDbClient(getCloudflareContext().env)
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  // oxlint-disable-next-line no-unused-vars -- 从查询列中排除榜单日期和周期
   const { list_date, period_type, ...toplistColumns } = getTableColumns(toplistItemsTable)
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  // oxlint-disable-next-line no-unused-vars -- 从查询列中排除更新时间和评分
   const { updated_at, rating, ...galleryColumns } = getTableColumns(galleriesTable)
 
-  const result = await db.select(
-    {
+  const result = await db
+    .select({
       ...toplistColumns,
       ...galleryColumns,
       preview_width: galleryPreviewAssetsTable.width,
       preview_height: galleryPreviewAssetsTable.height,
-    },
-  )
+    })
     .from(toplistItemsTable)
     .innerJoin(galleriesTable, eq(toplistItemsTable.gallery_id, galleriesTable.gallery_id))
     .leftJoin(
@@ -72,12 +66,7 @@ export async function queryToplistItems(
         eq(galleryPreviewAssetsTable.sync_status, 'synced'),
       ),
     )
-    .where(
-      and(
-        eq(toplistItemsTable.list_date, listDate),
-        eq(toplistItemsTable.period_type, periodType),
-      ),
-    )
+    .where(and(eq(toplistItemsTable.list_date, listDate), eq(toplistItemsTable.period_type, periodType)))
     .orderBy(toplistItemsTable.rank)
 
   return result as QueryResponseItem[]

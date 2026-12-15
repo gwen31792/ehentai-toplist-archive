@@ -11,9 +11,5 @@ import { routing } from '@/i18n/routing'
 export function LocaleHtml({ children }: { children: React.ReactNode }) {
   const { locale } = useParams<{ locale?: string }>()
 
-  return (
-    <html lang={hasLocale(routing.locales, locale) ? locale : routing.defaultLocale}>
-      {children}
-    </html>
-  )
+  return <html lang={hasLocale(routing.locales, locale) ? locale : routing.defaultLocale}>{children}</html>
 }

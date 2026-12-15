@@ -48,7 +48,11 @@ export function delay(ms: number): Promise<void> {
 }
 
 // 451 响应不会附带详细错误信息，这里通过 Cloudflare trace 接口补充请求上下文，便于定位封锁来源。
-export async function logCloudflareExecutionInfo(env: Env, response: Response, requestUrl: string): Promise<Record<string, string> | null> {
+export async function logCloudflareExecutionInfo(
+  env: Env,
+  response: Response,
+  requestUrl: string,
+): Promise<Record<string, string> | null> {
   const blockedHeaders = {
     cfRay: response.headers.get('cf-ray'),
     cfCacheStatus: response.headers.get('cf-cache-status'),
@@ -70,15 +74,13 @@ export async function logCloudflareExecutionInfo(env: Env, response: Response, r
           .map(line => line.split('='))
           .filter((parts): parts is [string, string] => parts.length === 2),
       )
-    }
-    else {
+    } else {
       console.warn('Failed to fetch Cloudflare trace info.', {
         status: traceResponse.status,
         statusText: traceResponse.statusText,
       })
     }
-  }
-  catch (error) {
+  } catch (error) {
     console.warn('Error while fetching Cloudflare trace info.', error)
   }
 
@@ -87,8 +89,7 @@ export async function logCloudflareExecutionInfo(env: Env, response: Response, r
   try {
     const text = await response.text()
     responseBodyPreview = text.length > 500 ? `${text.slice(0, 500)}…` : text
-  }
-  catch (error) {
+  } catch (error) {
     console.warn('Unable to read 451 response body for logging.', error)
   }
 
@@ -141,20 +142,19 @@ export async function ehentaiFetch(env: Env, url: string, init?: RequestInit): P
 // D1 操作重试包装器，处理网络连接丢失和超时错误
 export async function retryD1Operation<T>(
   fn: () => Promise<T>,
-  options: { maxRetries?: number, initialDelayMs?: number, maxDelayMs?: number } = {},
+  options: { maxRetries?: number; initialDelayMs?: number; maxDelayMs?: number } = {},
 ): Promise<T> {
   const { maxRetries = 2, initialDelayMs = 100, maxDelayMs = 1000 } = options
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
       return await fn()
-    }
-    catch (error) {
+    } catch (error) {
       if (attempt === maxRetries) throw error
 
-      const isRetryable = error instanceof Error
-        && (error.message.includes('Network connection lost')
-          || error.message.includes('exceeded timeout'))
+      const isRetryable =
+        error instanceof Error
+        && (error.message.includes('Network connection lost') || error.message.includes('exceeded timeout'))
 
       if (!isRetryable) throw error
 

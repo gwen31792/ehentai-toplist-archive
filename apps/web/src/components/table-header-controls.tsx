@@ -8,11 +8,7 @@ import { useTranslations } from 'next-intl'
 
 import { Button } from '@/components/ui/button'
 import { HoverCard, HoverCardTrigger, HoverCardContent } from '@/components/ui/hover-card'
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Switch } from '@/components/ui/switch'
 import { VirtualizedFilterList } from '@/components/virtualized-filter-list'
 import {
@@ -73,34 +69,33 @@ export function TableHeaderControls<TData>({
   const [tagSearch, setTagSearch] = useState('')
 
   // 类型保留允许存在当前榜单外的历史选择，计数时只把当前榜单内命中的类型算进 current/total。
-  const selectedCurrentTypeCount = useMemo(() => (
-    getSelectedCurrentItemCount(selectedTypes, extractedTypes)
-  ), [extractedTypes, selectedTypes])
+  const selectedCurrentTypeCount = useMemo(
+    () => getSelectedCurrentItemCount(selectedTypes, extractedTypes),
+    [extractedTypes, selectedTypes],
+  )
   const missingSelectedTypeCount = Math.max(0, selectedTypes.size - selectedCurrentTypeCount)
-  const missingSelectedTypeLabel = missingSelectedTypeCount > 0
-    ? ` +${missingSelectedTypeCount}`
-    : ''
-  const hasActiveTypeFilter = !filtersDisabled
-    && (missingSelectedTypeCount > 0 || selectedCurrentTypeCount !== extractedTypes.length)
+  const missingSelectedTypeLabel = missingSelectedTypeCount > 0 ? ` +${missingSelectedTypeCount}` : ''
+  const hasActiveTypeFilter =
+    !filtersDisabled && (missingSelectedTypeCount > 0 || selectedCurrentTypeCount !== extractedTypes.length)
   const typeFilterButtonLabel = hasActiveTypeFilter
     ? `${t('headers.gallery_type')} ${selectedCurrentTypeCount}/${extractedTypes.length}${missingSelectedTypeLabel}`
     : t('typeFilter')
-  const orderedTypes = useMemo(() => (
-    prioritizeSelectedItems(extractedTypes, selectedTypes)
-  ), [extractedTypes, selectedTypes])
+  const orderedTypes = useMemo(
+    () => prioritizeSelectedItems(extractedTypes, selectedTypes),
+    [extractedTypes, selectedTypes],
+  )
 
   // 保留标签筛选会带来当前榜单外的标签，这里拆开当前可见选中数和额外保留数用于计数展示。
-  const selectedCurrentTagCount = useMemo(() => (
-    getSelectedCurrentTagCount(selectedTags, extractedTags)
-  ), [extractedTags, selectedTags])
+  const selectedCurrentTagCount = useMemo(
+    () => getSelectedCurrentTagCount(selectedTags, extractedTags),
+    [extractedTags, selectedTags],
+  )
   const missingSelectedTagCount = Math.max(0, selectedTags.size - selectedCurrentTagCount)
-  const missingSelectedTagLabel = missingSelectedTagCount > 0
-    ? ` +${missingSelectedTagCount}`
-    : ''
+  const missingSelectedTagLabel = missingSelectedTagCount > 0 ? ` +${missingSelectedTagCount}` : ''
 
   // 当前数据存在筛选差异，或有跨数据集保留的缺失标签时，才把筛选数量外显到按钮上。
-  const hasActiveTagFilter = !filtersDisabled
-    && (missingSelectedTagCount > 0 || selectedCurrentTagCount !== extractedTags.length)
+  const hasActiveTagFilter =
+    !filtersDisabled && (missingSelectedTagCount > 0 || selectedCurrentTagCount !== extractedTags.length)
   const tagFilterButtonLabel = hasActiveTagFilter
     ? `${t('headers.tags')} ${selectedCurrentTagCount}/${extractedTags.length}${missingSelectedTagLabel}`
     : t('tagFilter')
@@ -114,9 +109,10 @@ export function TableHeaderControls<TData>({
 
     return extractedTags.filter(tag => tag.toLowerCase().includes(normalizedSearch))
   }, [extractedTags, tagSearch])
-  const orderedFilteredTags = useMemo(() => (
-    prioritizeSelectedTags(filteredTags, selectedTags)
-  ), [filteredTags, selectedTags])
+  const orderedFilteredTags = useMemo(
+    () => prioritizeSelectedTags(filteredTags, selectedTags),
+    [filteredTags, selectedTags],
+  )
 
   const handleTagPopoverOpenChange = (open: boolean) => {
     setTagPopoverOpen(open)
@@ -156,9 +152,7 @@ export function TableHeaderControls<TData>({
                 <h4 className="leading-none font-medium text-zinc-900 dark:text-zinc-100">
                   {t('typeFilter')}
                   <span className="ml-2 text-xs text-zinc-500 dark:text-zinc-400">
-                    {selectedCurrentTypeCount}
-                    /
-                    {extractedTypes.length}
+                    {selectedCurrentTypeCount}/{extractedTypes.length}
                     {missingSelectedTypeLabel}
                   </span>
                 </h4>
@@ -190,13 +184,11 @@ export function TableHeaderControls<TData>({
                   >
                     {t('preserveTypeSelection')}
                   </label>
-                  {missingSelectedTypeCount > 0
-                    ? (
-                        <div className="mt-0.5 text-[11px] leading-none text-zinc-500 dark:text-zinc-400">
-                          {t('preservedMissingTypes', { count: missingSelectedTypeCount })}
-                        </div>
-                      )
-                    : null}
+                  {missingSelectedTypeCount > 0 ? (
+                    <div className="mt-0.5 text-[11px] leading-none text-zinc-500 dark:text-zinc-400">
+                      {t('preservedMissingTypes', { count: missingSelectedTypeCount })}
+                    </div>
+                  ) : null}
                 </div>
                 <Switch
                   id="preserve-type-selection"
@@ -239,9 +231,7 @@ export function TableHeaderControls<TData>({
                 <h4 className="leading-none font-medium text-zinc-900 dark:text-zinc-100">
                   {t('tagFilter')}
                   <span className="ml-2 text-xs text-zinc-500 dark:text-zinc-400">
-                    {selectedCurrentTagCount}
-                    /
-                    {extractedTags.length}
+                    {selectedCurrentTagCount}/{extractedTags.length}
                     {missingSelectedTagLabel}
                   </span>
                 </h4>
@@ -273,13 +263,11 @@ export function TableHeaderControls<TData>({
                   >
                     {t('preserveTagSelection')}
                   </label>
-                  {missingSelectedTagCount > 0
-                    ? (
-                        <div className="mt-0.5 text-[11px] leading-none text-zinc-500 dark:text-zinc-400">
-                          {t('preservedMissingTags', { count: missingSelectedTagCount })}
-                        </div>
-                      )
-                    : null}
+                  {missingSelectedTagCount > 0 ? (
+                    <div className="mt-0.5 text-[11px] leading-none text-zinc-500 dark:text-zinc-400">
+                      {t('preservedMissingTags', { count: missingSelectedTagCount })}
+                    </div>
+                  ) : null}
                 </div>
                 <Switch
                   id="preserve-tag-selection"
@@ -342,19 +330,17 @@ export function TableHeaderControls<TData>({
                   placeholder={t('tagSearchPlaceholder')}
                   className="h-8 w-full rounded-md border border-input bg-zinc-50 pr-8 pl-7 text-xs text-zinc-900 ring-offset-background transition-colors outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-none dark:bg-zinc-800 dark:text-zinc-100 [&::-webkit-search-cancel-button]:appearance-none"
                 />
-                {tagSearch
-                  ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setTagSearch('')}
-                        className="absolute top-1/2 right-1 size-6 -translate-y-1/2 p-0 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-                      >
-                        <X className="size-3.5" />
-                      </Button>
-                    )
-                  : null}
+                {tagSearch ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setTagSearch('')}
+                    className="absolute top-1/2 right-1 size-6 -translate-y-1/2 p-0 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                  >
+                    <X className="size-3.5" />
+                  </Button>
+                ) : null}
               </div>
 
               <VirtualizedFilterList
@@ -371,10 +357,7 @@ export function TableHeaderControls<TData>({
         {/* 画廊打开方式 */}
         <Popover open={openTargetPopoverOpen} onOpenChange={setOpenTargetPopoverOpen}>
           <PopoverTrigger asChild>
-            <Button
-              variant="outline"
-              className="bg-zinc-50 dark:bg-zinc-800"
-            >
+            <Button variant="outline" className="bg-zinc-50 dark:bg-zinc-800">
               <ExternalLink className="mr-2 size-4" />
               {t('galleryOpenTarget')}
               <span className="ml-1 text-zinc-500 dark:text-zinc-400">
@@ -412,36 +395,34 @@ export function TableHeaderControls<TData>({
         {/* 列设置 */}
         <Popover>
           <PopoverTrigger asChild>
-            <Button
-              variant="outline"
-              className="bg-zinc-50 dark:bg-zinc-800"
-            >
+            <Button variant="outline" className="bg-zinc-50 dark:bg-zinc-800">
               <Settings className="mr-2 size-4" />
               {t('columns')}
             </Button>
           </PopoverTrigger>
           <PopoverContent align="end" className="w-50 bg-zinc-50 dark:bg-zinc-800">
             <div className="space-y-2">
-              <h4 className="leading-none font-medium text-zinc-900 dark:text-zinc-100">
-                {t('toggleColumns')}
-              </h4>
+              <h4 className="leading-none font-medium text-zinc-900 dark:text-zinc-100">{t('toggleColumns')}</h4>
               <div className="space-y-2">
-                {table.getAllColumns().filter(column => column.getCanHide()).map(column => (
-                  <div key={column.id} className="flex items-center space-x-2">
-                    <Switch
-                      id={`col-toggle-${column.id}`}
-                      checked={columnVisibility[column.id] ?? true}
-                      onCheckedChange={value => column.toggleVisibility(!!value)}
-                      className="data-[state=checked]:bg-zinc-900 dark:data-[state=checked]:bg-zinc-100"
-                    />
-                    <label
-                      htmlFor={`col-toggle-${column.id}`}
-                      className="cursor-pointer text-sm font-normal text-zinc-700 dark:text-zinc-300"
-                    >
-                      {t(`headers.${column.id}`) || column.id}
-                    </label>
-                  </div>
-                ))}
+                {table
+                  .getAllColumns()
+                  .filter(column => column.getCanHide())
+                  .map(column => (
+                    <div key={column.id} className="flex items-center space-x-2">
+                      <Switch
+                        id={`col-toggle-${column.id}`}
+                        checked={columnVisibility[column.id] ?? true}
+                        onCheckedChange={value => column.toggleVisibility(!!value)}
+                        className="data-[state=checked]:bg-zinc-900 dark:data-[state=checked]:bg-zinc-100"
+                      />
+                      <label
+                        htmlFor={`col-toggle-${column.id}`}
+                        className="cursor-pointer text-sm font-normal text-zinc-700 dark:text-zinc-300"
+                      >
+                        {t(`headers.${column.id}`) || column.id}
+                      </label>
+                    </div>
+                  ))}
               </div>
             </div>
           </PopoverContent>
