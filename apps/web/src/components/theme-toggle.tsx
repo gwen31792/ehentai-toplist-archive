@@ -1,29 +1,20 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useEffect } from 'react'
 
 import { Moon, Sun } from 'lucide-react'
 
 export function ThemeToggle() {
-  // 使用函数式初始化状态，避免在 effect 中设置初始值
-  const [darkMode, setDarkMode] = useState(() => {
-    if (typeof window === 'undefined') return false
-    const savedTheme = localStorage.getItem('theme')
-    return savedTheme === 'dark' || (!savedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches)
-  })
-
-  // 初始化时应用主题
+  // 挂载后再读取浏览器偏好，两个图标始终由根元素的 dark 类控制显隐，避免首屏渲染不一致。
   useEffect(() => {
+    const savedTheme = localStorage.getItem('theme')
+    const darkMode = savedTheme === 'dark' || (!savedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches)
     document.documentElement.classList.toggle('dark', darkMode)
-    // oxlint-disable-next-line react/exhaustive-deps -- 只在组件挂载时运行一次
   }, [])
 
   const toggleDarkMode = () => {
-    const newDarkMode = !darkMode
-    setDarkMode(newDarkMode)
-    document.documentElement.classList.toggle('dark', newDarkMode)
-    // 保存主题状态到 localStorage
-    localStorage.setItem('theme', newDarkMode ? 'dark' : 'light')
+    const darkMode = document.documentElement.classList.toggle('dark')
+    localStorage.setItem('theme', darkMode ? 'dark' : 'light')
   }
 
   return (
@@ -31,7 +22,8 @@ export function ThemeToggle() {
       onClick={toggleDarkMode}
       className="rounded-full bg-zinc-100 p-2 text-zinc-900 transition-colors hover:text-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:text-zinc-400"
     >
-      {darkMode ? <Sun size={24} /> : <Moon size={24} />}
+      <Moon size={24} className="dark:hidden" />
+      <Sun size={24} className="hidden dark:block" />
     </button>
   )
 }

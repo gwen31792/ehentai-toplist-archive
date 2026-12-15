@@ -10,7 +10,7 @@
 - [ ] 对数据库查询的缓存，从 F12 看，相同内容还是会重发请求
 - [ ] hover card 点击时会闪烁，用各种 ai 试了，都不行，以后慢慢研究，chakra-ui 的 hover card 似乎点击不会闪烁
 - [ ] 解决 dark mode 下刷新的闪烁问题 FOUC
-- [ ] 修复深色模式下刷新页面触发的 React #418。手动选择深色和跟随系统深色时，确保 `ThemeToggle` 服务端与客户端首次渲染的图标一致。
+- [x] 修复深色模式下刷新页面触发的 React #418。手动选择深色和跟随系统深色时，确保 `ThemeToggle` 服务端与客户端首次渲染的图标一致。
 - [ ] 多月整合的排行榜，推荐系统
 - [ ] 集成 Cloudflare Turnstile
 - [x] 改用 Oxlint 原生规则和 Oxfmt，完成全仓 lint 和格式检查，取消原 ESLint 10 升级计划。
