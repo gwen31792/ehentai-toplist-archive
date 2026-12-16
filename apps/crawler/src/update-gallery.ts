@@ -1,10 +1,10 @@
 import { galleriesTable } from '@ehentai-toplist-archive/db'
 import * as cheerio from 'cheerio'
-import { and, asc, count, eq, isNotNull, isNull, lt, or } from 'drizzle-orm'
+import { and, asc, count, eq, isNull, lt, or, sql } from 'drizzle-orm'
 import { DrizzleQueryError } from 'drizzle-orm/errors'
 import { z } from 'zod'
 
-import { type GalleryDetails, galleryDetailsSchema } from './schemas'
+import { type GalleryDetails, galleryDetailsSchema, GALLERY_URL_PREFIX } from './schemas'
 import { translateTags } from './tag-translation'
 import { TemporaryBanError } from './types'
 import {
@@ -28,30 +28,24 @@ export async function handleUpdateGallery(env: Env): Promise<void> {
   oneMonthAgo.setMonth(oneMonthAgo.getMonth() - 1)
   const thresholdDate = oneMonthAgo.toISOString().split('T')[0]
 
-  const totalResult = await db
-    .select({ count: count() })
-    .from(galleriesTable)
-    .where(
-      and(
-        isNotNull(galleriesTable.gallery_url),
-        or(isNull(galleriesTable.updated_at), lt(galleriesTable.updated_at, thresholdDate)),
-      ),
-    )
-    .get()
+  // 与榜单校验保持一致，在计数和截取批次前排除旧数据中缺失或错误的详情链接。
+  const prefix = sql`${GALLERY_URL_PREFIX} || ${galleriesTable.gallery_id} || '/'`
+  const token = sql`substr(${galleriesTable.gallery_url}, length(${prefix}) + 1)`
+  const needsUpdate = and(
+    or(isNull(galleriesTable.updated_at), lt(galleriesTable.updated_at, thresholdDate)),
+    sql`${galleriesTable.gallery_url} GLOB (${prefix} || '[a-zA-Z0-9]*')`,
+    // SQLite GLOB 的 * 可匹配任意字符，另行限制 token 只含字母数字，末尾可带一个斜杠。
+    sql`${token} NOT GLOB '*[^a-zA-Z0-9/]*' AND ${token} NOT GLOB '*/?*'`,
+  )
+  const totalResult = await db.select({ count: count() }).from(galleriesTable).where(needsUpdate).get()
 
   console.log(`Total galleries needing update: ${totalResult?.count ?? 0}`)
 
-  // 查询 updated_at 为空 或者 updated_at 早于一个月前的 gallery，每次处理 100 条
   // SQLite 中 NULL 比任何值都小，所以 ASC 排序时 NULL 会排在最前面
   const galleries = await db
-    .select()
+    .select({ gallery_id: galleriesTable.gallery_id, gallery_url: galleriesTable.gallery_url })
     .from(galleriesTable)
-    .where(
-      and(
-        isNotNull(galleriesTable.gallery_url),
-        or(isNull(galleriesTable.updated_at), lt(galleriesTable.updated_at, thresholdDate)),
-      ),
-    )
+    .where(needsUpdate)
     .orderBy(asc(galleriesTable.updated_at))
     .limit(100)
     .all()

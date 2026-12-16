@@ -11,15 +11,24 @@ const publishedTimeSchema = z.preprocess(
   z.union([dateStringSchema, z.templateLiteral([dateStringSchema, ' ', z.iso.time({ precision: -1 })])]).nullable(),
 )
 
-/**
- * 从 HTML 解析出的 gallery 数据验证
- * 比 galleryInsertSchema 更严格：必须有有效的 gallery_id 和 gallery_name
- */
-export const parsedGallerySchema = galleryInsertSchema.extend({
-  gallery_id: z.number().int().positive('gallery_id must be positive'),
-  gallery_name: z.string().min(1, 'gallery_name cannot be empty'),
-  published_time: publishedTimeSchema,
-})
+export const GALLERY_URL_PREFIX = 'https://e-hentai.org/g/'
+
+// 详情请求会带上登录 Cookie，只允许指向当前画廊的原站链接。
+export const parsedGallerySchema = galleryInsertSchema
+  .extend({
+    gallery_id: z.number().int().positive('gallery_id must be positive'),
+    gallery_name: z.string().trim().min(1, 'gallery_name cannot be empty'),
+    gallery_url: z.string().trim(),
+    gallery_length: z.int().positive().optional(),
+    published_time: publishedTimeSchema,
+  })
+  .refine(
+    ({ gallery_id, gallery_url }) => {
+      const prefix = `${GALLERY_URL_PREFIX}${gallery_id}/`
+      return gallery_url.startsWith(prefix) && /^[a-zA-Z0-9]+\/?$/.test(gallery_url.slice(prefix.length))
+    },
+    { path: ['gallery_url'], message: 'Expected an E-Hentai gallery URL matching gallery_id' },
+  )
 
 /**
  * 从 HTML 解析出的 toplist item 数据验证

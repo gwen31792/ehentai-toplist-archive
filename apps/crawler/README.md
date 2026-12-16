@@ -8,6 +8,7 @@
 
 ```sh
 pnpm install --frozen-lockfile
+pnpm nx test crawler
 pnpm nx typecheck crawler
 pnpm nx lint crawler
 pnpm nx dev crawler --mode=offline
@@ -15,6 +16,8 @@ pnpm nx build crawler
 pnpm nx preview crawler --mode=offline
 pnpm --dir apps/crawler exec cf deploy --dry-run
 ```
+
+`pnpm nx test crawler` 使用 Node.js 内置的 SQLite 内存数据库和模拟网络响应，不访问远程 D1 或原站。
 
 `--mode=offline` 关闭 Vite 的远程绑定。省略后会使用原有的远程 D1。即使在本地模拟环境中，任务仍可发送外部请求。验证定时分发时应模拟 `QUEUE.send`，避免触发抓取和写入。
 

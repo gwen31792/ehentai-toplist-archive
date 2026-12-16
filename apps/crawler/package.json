@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "cf dev",
     "build": "cf build",
+    "test": "node --import tsx --test test/*.test.mjs",
     "preview": "cf build && vite preview",
     "deploy": "cf deploy",
     "cf-typegen": "cf workers types"
@@ -33,6 +34,11 @@
         ]
       },
       "build": {
+        "dependsOn": [
+          "^build"
+        ]
+      },
+      "test": {
         "dependsOn": [
           "^build"
         ]

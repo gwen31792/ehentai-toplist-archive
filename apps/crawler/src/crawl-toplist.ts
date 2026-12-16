@@ -115,21 +115,27 @@ export async function parseToplistHtml(
 
       const rank = parseInt($(td_array[0]).find('p').first().text().substring(1), 10)
       const points = parseInt($(td_array[0]).find('p').eq(1).text().replace(/,/g, ''), 10)
-      const gallery_type = $(td_array[1]).find('div').first().text()
+      const gallery_type = $(td_array[1]).find('div').first().text().trim() || undefined
       const gallery_name = $(td_array[2]).find('img').attr('alt') || ''
-      const preview_url = $(td_array[2]).find('img').attr('src') || ''
-      const published_time = $(td_array[2]).find('div').find('div').eq(1).find('div').eq(2).text()
-      const gallery_length = parseInt(
-        $(td_array[2]).find('div').find('div').eq(1).find('div').eq(3).text().match(/\d+/)?.[0] || '0',
-        10,
-      )
+      const preview_url = $(td_array[2]).find('img').attr('src')?.trim() || 'unavailable'
+      const $metadata = $(td_array[2]).find('div').find('div').eq(1).find('div')
+      const published_time = $metadata.eq(2).text()
+      // 缺失的可选字段用 undefined，让 Drizzle 在更新已有画廊时跳过该列。
+      const lengthText = $metadata
+        .eq(3)
+        .text()
+        .replace(/,/g, '')
+        .match(/-?\d+(?:\.\d+)?/)?.[0]
+      const gallery_length = lengthText === undefined ? undefined : Number(lengthText)
 
       const popUp = $(td_array[2]).find('div').eq(4).find('div').eq(1).attr('onclick')
       const gallery_id = parseInt(popUp?.match(/gid=(\d+)/)?.[1] || '0', 10)
-      const torrentToken = popUp?.match(/&t=([0-9a-f]+)/)?.[1] || ''
-      const torrents_url = `https://e-hentai.org/gallerytorrents.php?gid=${gallery_id}&t=${torrentToken}`
+      const torrentToken = popUp?.match(/&t=([0-9a-f]+)/)?.[1]
+      const torrents_url = torrentToken
+        ? `https://e-hentai.org/gallerytorrents.php?gid=${gallery_id}&t=${torrentToken}`
+        : undefined
 
-      const gallery_url = $(td_array[3]).find('a').attr('href') || ''
+      const gallery_url = $(td_array[3]).find('a').attr('href')
 
       const $divTags = $(td_array[3]).find('div').eq(1).find('div')
       const tags = $divTags
@@ -141,7 +147,7 @@ export async function parseToplistHtml(
         .filter(Boolean)
         .join(', ')
 
-      const uploader = $(td_array[4]).find('a').text()
+      const uploader = $(td_array[4]).find('a').text().trim() || undefined
 
       let list_date: string
       if (date == null) {
@@ -163,7 +169,7 @@ export async function parseToplistHtml(
         gallery_id,
         gallery_name,
         gallery_type,
-        tags,
+        tags: tags || undefined,
         published_time,
         uploader,
         gallery_length,
@@ -219,7 +225,7 @@ async function storeToplistData(env: Env, galleries: GalleryItem[], toplistItems
     )
     const galleriesWithMetadata = galleries.map(gallery => ({
       ...gallery,
-      tags_zh: translateTagsWithMap(gallery.tags ?? null, translationMap),
+      tags_zh: translateTagsWithMap(gallery.tags ?? null, translationMap) ?? undefined,
     }))
 
     const galleryStatements = galleriesWithMetadata.map(gallery =>
@@ -238,7 +244,7 @@ async function storeToplistData(env: Env, galleries: GalleryItem[], toplistItems
             gallery_length: gallery.gallery_length,
             points: gallery.points,
             torrents_url: gallery.torrents_url,
-            preview_url: gallery.preview_url,
+            preview_url: gallery.preview_url === 'unavailable' ? undefined : gallery.preview_url,
             gallery_url: gallery.gallery_url,
           },
           // updated_at 非空表示详情页任务已经接管过，避免用榜单页少量 tags 降级覆盖完整数据。
