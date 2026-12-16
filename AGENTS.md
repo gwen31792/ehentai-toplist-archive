@@ -149,6 +149,7 @@ Crawler 使用 Zod 解析 Cheerio 提取的 HTML 数据，因为：
 
 - 入口：`apps/crawler/src/index.ts`，通过 Cloudflare Queue 触发
 - `scheduled()` 按 cron 向队列投递消息，由 `queue()` 消费执行。现有任务包括 toplist 抓取、gallery 详情更新、tags 翻译抓取和预览图尺寸同步。
+- 审查详情解析、校验或 `galleries.updated_at` 的改动时，先读[画廊详情抓取与回填](docs/gallery-detail-backfill.md)。下架后要保留历史资料，避免每小时重复抓取。首次抓取失败时还要检查后续榜单能否补写。
 - 修改 `apps/crawler/cloudflare.config.ts` 的 `triggers.scheduled` 时，必须同步修改 `apps/crawler/src/index.ts` 中基于 `controller.cron` 的分发分支，否则对应任务不会入队。
 - 外部请求通过 `FetchProxy` Durable Object 代理，强制 APAC 出口
 - 遇到 451 + GB trace 时抛出 `AbortCrawlError` 停止运行

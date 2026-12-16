@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 
 import { crawlToplistPage, parseToplistHtml } from '../src/crawl-toplist.ts'
+import { syncGalleryPreviewAsset } from '../src/preview-assets.ts'
 import { parsedGallerySchema } from '../src/schemas.ts'
 import { handleUpdateGallery } from '../src/update-gallery.ts'
 
 const galleryUrl = 'https://e-hentai.org/g/101/0123456789/'
 
-// 用内存 SQLite 执行 Drizzle 生成的 SQL，只模拟这两个任务使用的 D1 和网络接口。
+// 用内存 SQLite 执行 Drizzle 生成的 SQL，只模拟抓取任务使用的 D1 和网络接口。
 function setup(t, fetch) {
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())
@@ -63,6 +65,42 @@ test('榜单拒绝空白标题、非法详情链接和非正整数页数', () =>
   const parsed = parsedGallerySchema.parse({ ...gallery, gallery_length: 12 })
   assert.equal(parsed.gallery_name, 'Test')
   assert.equal(parsed.gallery_url, galleryUrl)
+})
+
+test('预览图尺寸同步跳过历史外站链接和占位值，不发起请求', async t => {
+  const fetch = t.mock.fn()
+  const { db, env } = setup(t, fetch)
+  db.exec(
+    readFileSync(new URL('../../../packages/db/sql/create-gallery-preview-assets-table.sql', import.meta.url), 'utf8'),
+  )
+  const insert = db.prepare('INSERT INTO galleries (gallery_id, preview_url) VALUES (?, ?)')
+  for (const [index, source_url] of ['unavailable', 'https://example.org/a', 'http://ehgt.org/a'].entries()) {
+    const gallery_id = index + 1
+    insert.run(gallery_id, source_url)
+    const result = await syncGalleryPreviewAsset(env, { gallery_id, source_url })
+    assert.deepEqual(result, { status: 'skipped', reason: 'invalid-url' })
+  }
+  assert.equal(fetch.mock.callCount(), 0)
+  assert.equal(db.prepare("SELECT count(*) AS n FROM gallery_preview_assets WHERE sync_status = 'skipped'").get().n, 3)
+})
+
+test('详情回填解析原站种子链接，缺图占位值不覆盖已有预览图', async t => {
+  const html = `<div id="gleft"><div id="gd1"><div style="background:url(unavailable)"></div></div></div>
+    <a onclick="return popUp('https://e-hentai.org/gallerytorrents.php?gid=101&amp;t=0123456789',610,590)">Torrent Download</a>
+    <div id="taglist"><table><tr><td class="tc">artist:</td><td><div class="gt"><a>test</a></div></td></tr></table></div>`
+  const { db, env } = setup(t, () => new Response(html))
+  t.mock.method(globalThis, 'setTimeout', callback => callback())
+  t.mock.method(console, 'log', () => undefined)
+  const previewUrl = 'https://ehgt.org/w/cover.webp'
+  db.prepare('INSERT INTO galleries (gallery_id, gallery_url, preview_url) VALUES (101, ?, ?)').run(
+    galleryUrl,
+    previewUrl,
+  )
+  await handleUpdateGallery(env)
+  const row = db.prepare('SELECT * FROM galleries WHERE gallery_id = 101').get()
+  assert.equal(row.torrents_url, 'https://e-hentai.org/gallerytorrents.php?gid=101&t=0123456789')
+  assert.equal(row.preview_url, previewUrl)
+  assert.equal(row.updated_at, '2026-06-15')
 })
 
 test('前 100 条链接为空时，首轮就能选中有效链接，计数与取数一致', async t => {

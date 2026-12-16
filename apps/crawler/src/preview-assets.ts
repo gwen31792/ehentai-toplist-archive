@@ -2,6 +2,7 @@ import { galleriesTable, galleryPreviewAssetsTable } from '@ehentai-toplist-arch
 import { and, eq, isNotNull, isNull, ne, or } from 'drizzle-orm'
 import { imageDimensionsFromStream } from 'image-dimensions'
 
+import { previewUrlSchema } from './schemas'
 import { cfFetch, getDbClient, retryD1Operation } from './utils'
 
 export const SYNC_PREVIEW_ASSETS_MESSAGE = 'sync-preview-assets'
@@ -57,22 +58,6 @@ function parsePositiveInteger(value: string | null): number | null {
 function getPreviewAssetSourceText(sourceUrl: string | null | undefined): string | null {
   const normalized = sourceUrl?.trim()
   return normalized || null
-}
-
-function getPreviewAssetUrl(sourceUrl: string | null | undefined): string | null {
-  // 只允许真正可抓取的 http/https URL；空字符串和其他协议都视为无需同步。
-  const normalized = getPreviewAssetSourceText(sourceUrl)
-
-  if (!normalized) {
-    return null
-  }
-
-  try {
-    const url = new URL(normalized)
-    return url.protocol === 'http:' || url.protocol === 'https:' ? normalized : null
-  } catch {
-    return null
-  }
 }
 
 function formatPreviewAssetError(error: unknown): string {
@@ -172,7 +157,6 @@ export async function syncGalleryPreviewAsset(env: Env, input: PreviewAssetInput
     throw new Error('Preview asset source URL is empty.')
   }
 
-  const previewAssetUrl = getPreviewAssetUrl(sourceUrl)
   const db = getDbClient(env)
 
   // 队列查询和图片探测之间可能间隔较久，写入前重新读取当前 URL，防止过期尺寸覆盖新图。
@@ -218,7 +202,9 @@ export async function syncGalleryPreviewAsset(env: Env, input: PreviewAssetInput
     return { status: 'skipped', reason: 'stale-url' }
   }
 
-  if (!previewAssetUrl) {
+  // 历史数据可能早于入库校验，访问前仍要排除外站地址和缺图占位值。
+  const previewUrl = previewUrlSchema.safeParse(sourceUrl)
+  if (!previewUrl.success) {
     const updatedAt = getCurrentTimestamp()
 
     await retryD1Operation(() =>
@@ -254,7 +240,7 @@ export async function syncGalleryPreviewAsset(env: Env, input: PreviewAssetInput
   let metadata: PreviewAssetMetadata
 
   try {
-    metadata = await fetchPreviewAssetMetadata(env, previewAssetUrl)
+    metadata = await fetchPreviewAssetMetadata(env, previewUrl.data)
   } catch (error) {
     const errorMessage = formatPreviewAssetError(error)
     const updatedAt = getCurrentTimestamp()
@@ -264,7 +250,7 @@ export async function syncGalleryPreviewAsset(env: Env, input: PreviewAssetInput
         .insert(galleryPreviewAssetsTable)
         .values({
           gallery_id: input.gallery_id,
-          source_url: previewAssetUrl,
+          source_url: sourceUrl,
           width: null,
           height: null,
           mime_type: null,
@@ -275,7 +261,7 @@ export async function syncGalleryPreviewAsset(env: Env, input: PreviewAssetInput
         .onConflictDoUpdate({
           target: galleryPreviewAssetsTable.gallery_id,
           set: {
-            source_url: previewAssetUrl,
+            source_url: sourceUrl,
             width: null,
             height: null,
             mime_type: null,
@@ -297,7 +283,7 @@ export async function syncGalleryPreviewAsset(env: Env, input: PreviewAssetInput
       .insert(galleryPreviewAssetsTable)
       .values({
         gallery_id: input.gallery_id,
-        source_url: previewAssetUrl,
+        source_url: sourceUrl,
         width: metadata.width,
         height: metadata.height,
         mime_type: metadata.mime_type,
@@ -308,7 +294,7 @@ export async function syncGalleryPreviewAsset(env: Env, input: PreviewAssetInput
       .onConflictDoUpdate({
         target: galleryPreviewAssetsTable.gallery_id,
         set: {
-          source_url: previewAssetUrl,
+          source_url: sourceUrl,
           width: metadata.width,
           height: metadata.height,
           mime_type: metadata.mime_type,

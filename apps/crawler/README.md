@@ -31,7 +31,7 @@ pnpm --dir apps/crawler exec cf deploy --dry-run
 | --- | --- | --- |
 | `0 1 * * *` | `crawl-toplists` | 抓取日、月、年和全时期排行榜 |
 | `0 13 * * 1` | `crawl-tags-translation` | 更新标签翻译 |
-| `15 * * * *` | `update-gallery` | 更新画廊详情 |
+| `15 * * * *` | `update-gallery` | [画廊详情抓取与回填](../../docs/gallery-detail-backfill.md) |
 | `30 */3 * * *` | `sync-preview-assets` | 补齐预览图尺寸 |
 
 消费者显式确认消息，失败时通常只记录日志。排行榜任务遇到临时封禁时会重新投递一条延迟一小时的消息。

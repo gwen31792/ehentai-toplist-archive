@@ -50,7 +50,7 @@ export async function fetchTagsTranslationDb(env: Env): Promise<Array<{ key: str
     const releaseResult = githubReleaseSchema.safeParse(releaseJson)
 
     if (!releaseResult.success) {
-      const error = `Invalid GitHub release response: ${z.flattenError(releaseResult.error).formErrors.join(', ')}`
+      const error = `Invalid GitHub release response: ${z.prettifyError(releaseResult.error)}`
       console.error(error, releaseResult.error)
       throw new Error(error)
     }
@@ -67,10 +67,9 @@ export async function fetchTagsTranslationDb(env: Env): Promise<Array<{ key: str
 
     console.log('Found db.text.json at:', dbTextAsset.browser_download_url)
 
-    // 下载 db.text.json 文件
+    // 公开的 Release 文件无需认证，仅在上面的 GitHub API 请求中使用令牌。
     const tagDbResponse = await fetch(dbTextAsset.browser_download_url, {
       headers: {
-        'Authorization': `Bearer ${githubPat}`,
         'Accept': 'application/json',
         'User-Agent': 'ehentai-toplist-archive-crawler',
       },
@@ -86,7 +85,7 @@ export async function fetchTagsTranslationDb(env: Env): Promise<Array<{ key: str
     const tagDbResult = tagDbSchema.safeParse(tagDbJson)
 
     if (!tagDbResult.success) {
-      const error = `Invalid tag database response: ${z.flattenError(tagDbResult.error).formErrors.join(', ')}`
+      const error = `Invalid tag database response: ${z.prettifyError(tagDbResult.error)}`
       console.error(error, tagDbResult.error)
       throw new Error(error)
     }

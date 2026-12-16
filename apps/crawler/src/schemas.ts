@@ -13,14 +13,40 @@ const publishedTimeSchema = z.preprocess(
 
 export const GALLERY_URL_PREFIX = 'https://e-hentai.org/g/'
 
+const galleryIdSchema = z.int().positive('gallery_id must be positive')
+const galleryLengthSchema = z.int().positive()
+
+// 用解析后的 origin 同时限制协议、主机和端口。外部链接也不应包含登录信息。
+function parseSiteUrl(value: string, origin: string): URL | null {
+  const url = URL.parse(value)
+  return url?.origin === origin && !url.username && !url.password ? url : null
+}
+
+const torrentsUrlSchema = z.httpUrl().refine(value => {
+  const url = parseSiteUrl(value, 'https://e-hentai.org')
+  return (
+    url?.pathname === '/gallerytorrents.php'
+    && /^[1-9]\d*$/.test(url.searchParams.get('gid') ?? '')
+    && /^[a-zA-Z0-9]+$/.test(url.searchParams.get('t') ?? '')
+  )
+}, 'Expected an E-Hentai gallerytorrents.php URL with gid and t')
+
+// 与 Web 的 remotePatterns 一致。尺寸同步只接受真实图片地址，榜单还需要保存缺图占位值。
+export const previewUrlSchema = z
+  .httpUrl()
+  .refine(value => parseSiteUrl(value, 'https://ehgt.org') !== null, 'Expected an HTTPS image URL on ehgt.org')
+const galleryPreviewSchema = previewUrlSchema.or(z.literal('unavailable'))
+
 // 详情请求会带上登录 Cookie，只允许指向当前画廊的原站链接。
 export const parsedGallerySchema = galleryInsertSchema
   .extend({
-    gallery_id: z.number().int().positive('gallery_id must be positive'),
+    gallery_id: galleryIdSchema,
     gallery_name: z.string().trim().min(1, 'gallery_name cannot be empty'),
     gallery_url: z.string().trim(),
-    gallery_length: z.int().positive().optional(),
+    gallery_length: galleryLengthSchema.optional(),
     published_time: publishedTimeSchema,
+    torrents_url: torrentsUrlSchema.nullish(),
+    preview_url: galleryPreviewSchema.nullish(),
   })
   .refine(
     ({ gallery_id, gallery_url }) => {
@@ -34,8 +60,8 @@ export const parsedGallerySchema = galleryInsertSchema
  * 从 HTML 解析出的 toplist item 数据验证
  */
 export const parsedToplistItemSchema = z.object({
-  gallery_id: z.number().int().positive('gallery_id must be positive'),
-  rank: z.number().int().min(1).max(200),
+  gallery_id: galleryIdSchema,
+  rank: z.int().min(1).max(200),
   list_date: dateStringSchema,
   period_type: periodTypeSchema,
 })
@@ -60,27 +86,33 @@ export const galleryDetailsSchema = z.object({
   galleryType: z.string().min(1).nullable(),
   publishedTime: publishedTimeSchema,
   uploader: z.string().min(1).nullable(),
-  galleryLength: z.number().int().positive().nullable(),
+  galleryLength: galleryLengthSchema.nullable(),
   rating: z.number().min(0).max(5).nullable(),
-  torrentsUrl: z.url().nullable(),
-  previewUrl: z.url().nullable(),
+  torrentsUrl: torrentsUrlSchema.nullable(),
+  // 详情缺图时跳过该列，不能用占位值覆盖已有图片。
+  previewUrl: galleryPreviewSchema.nullable().transform(value => (value === 'unavailable' ? null : value)),
 })
 
 // =============================================================================
 // GitHub API 响应 Schemas
 // =============================================================================
 
-/**
- * GitHub Release API 响应验证
- */
-export const githubReleaseSchema = z.object({
-  assets: z.array(
-    z.object({
-      name: z.string(),
-      browser_download_url: z.string().url(),
-    }),
-  ),
-})
+// 一个 Release 包含多种格式。按每个资源自己的文件名校验，下载时再选择 db.text.json。
+const releaseAssetSchema = z
+  .object({
+    name: z.string(),
+    browser_download_url: z.httpUrl(),
+  })
+  .refine(
+    ({ name, browser_download_url }) => {
+      const url = parseSiteUrl(browser_download_url, 'https://github.com')
+      const asset = url?.pathname.match(/^\/EhTagTranslation\/Database\/releases\/download\/[^/]+\/([^/]+)$/)
+      return asset?.[1] === name
+    },
+    { path: ['browser_download_url'], message: 'Expected a matching EhTagTranslation/Database release asset URL' },
+  )
+
+export const githubReleaseSchema = z.object({ assets: z.array(releaseAssetSchema) })
 
 /**
  * EhTagTranslation db.text.json 文件结构验证
