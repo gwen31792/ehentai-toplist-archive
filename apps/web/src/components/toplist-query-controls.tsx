@@ -33,21 +33,20 @@ export function ToplistQueryControls({
   const [currentDateString, setCurrentDateString] = useOptimistic(selectedDateString)
   const [currentType, setCurrentType] = useOptimistic(selectedType)
 
-  // 这里不直接拉数据，只更新 URL，让 page.tsx 重新走 server 查询。
+  // URL 可能省略默认参数，重选同一榜单时无需补齐参数并触发导航。
   const updateURL = (newDateString: string, newType: PeriodType) => {
+    if (newDateString === selectedDateString && newType === selectedType) {
+      return
+    }
+
     const params = new URLSearchParams(searchParamsString)
     params.set('date', newDateString)
     params.set('period_type', newType)
 
-    const nextSearchParamsString = params.toString()
-    if (nextSearchParamsString === searchParamsString) {
-      return
-    }
-
     startTransition(() => {
       setCurrentDateString(newDateString)
       setCurrentType(newType)
-      router.push(`${pathname}?${nextSearchParamsString}`, { scroll: false })
+      router.push(`${pathname}?${params.toString()}`, { scroll: false })
     })
   }
 

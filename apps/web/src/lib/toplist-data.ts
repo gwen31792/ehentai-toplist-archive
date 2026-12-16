@@ -11,6 +11,8 @@ import { and, eq, getTableColumns } from 'drizzle-orm'
 
 import { isPeriodType, isValidListDate } from '@/lib/url-params'
 
+const HISTORY_CACHE_TTL_SECONDS = 6 * 60 * 60
+
 export interface ResolvedToplistParams {
   selectedDateString: string
   selectedType: PeriodType
@@ -38,7 +40,47 @@ export function resolveToplistParams({
   }
 }
 
+// 首次查询不等待缓存写入，缓存故障也不影响已经查到的榜单。
+async function storeToplist(cache: Cache, key: string, items: QueryResponseItem[]) {
+  try {
+    const response = Response.json(items, {
+      headers: { 'Cache-Control': `public, max-age=${HISTORY_CACHE_TTL_SECONDS}` },
+    })
+    await cache.put(key, response)
+  } catch (error) {
+    console.warn('Failed to cache toplist', key, error)
+  }
+}
+
+// 首页和 API 只共享与语言、Cookie 无关的查询结果。当天榜单分批入库，不能缓存中间结果。
 export async function queryToplistItems(listDate: string, periodType: PeriodType): Promise<QueryResponseItem[]> {
+  if (listDate >= getUtcTodayDateString() || typeof caches === 'undefined') {
+    return selectToplistItems(listDate, periodType)
+  }
+
+  // Cache API 要求绝对 URL。使用独立命名空间，查询字段变化时可升级版本。
+  const key = `https://cache.local/toplist/${listDate}/${periodType}`
+  let cache: Cache | undefined
+  try {
+    cache = await caches.open('toplist-items-v1')
+    const response = await cache.match(key)
+    if (response?.ok) {
+      const items = await response.json()
+      if (Array.isArray(items) && items.length > 0) return items
+    }
+  } catch (error) {
+    console.warn('Failed to read cached toplist', key, error)
+  }
+
+  const items = await selectToplistItems(listDate, periodType)
+  if (cache && items.length > 0) {
+    getCloudflareContext().ctx.waitUntil(storeToplist(cache, key, items))
+  }
+  return items
+}
+
+// 历史榜单也使用最新的画廊资料，预览图尺寸只匹配当前图片 URL。
+async function selectToplistItems(listDate: string, periodType: PeriodType): Promise<QueryResponseItem[]> {
   const toplistItemsTable = getToplistItemsTableByYear(listDate)
   const db = createDbClient(getCloudflareContext().env)
 

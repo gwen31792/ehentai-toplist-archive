@@ -16,7 +16,7 @@ pnpm nx dev web              # 开发服务器（Turbopack）
 pnpm nx build web            # 生产构建
 pnpm nx lint web             # Lint 检查
 pnpm nx typecheck web        # 类型检查
-pnpm nx test web             # 页面与 API 参数校验，使用模拟 D1
+pnpm nx test web             # 页面与 API 参数、榜单缓存和主题测试，使用模拟 D1
 
 # 全仓检查和格式化
 pnpm nx run-many -t lint typecheck
@@ -111,9 +111,10 @@ Crawler 使用 Zod 解析 Cheerio 提取的 HTML 数据，因为：
 - 默认不要新增 ARIA 相关属性或文案，例如 `aria-label`、`aria-describedby`；除非用户明确要求，否则保持界面实现中不包含 ARIA 相关内容
 
 ### API
-- 数据查询只在 API 路由中实现，不在组件中直接访问数据库
+- 首页服务端页面和 API 共用 `apps/web/src/lib/toplist-data.ts` 的 `queryToplistItems`，客户端组件不直接访问数据库
 - API: `GET /api/data?list_date=YYYY-MM-DD&period_type=day|month|year|all`
-- 客户端使用 `{ cache: 'force-cache' }`，优先在服务端做缓存失效
+- 日期和周期切换走 Next.js 路由导航，`experimental.staleTimes.dynamic` 允许客户端在 5 分钟内复用动态页面，包含当天和空榜页面
+- Cloudflare Cache API 按日期和周期缓存非空历史榜单 6 小时。UTC 当天、空结果和错误不写入服务端缓存。只缓存查询结果，避免共享带用户偏好的页面
 
 ### URL 参数
 - 路由: `/[locale]?date=YYYY-MM-DD&period_type=day|month|year|all`

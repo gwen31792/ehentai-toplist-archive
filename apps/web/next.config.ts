@@ -6,6 +6,10 @@ import type { NextConfig } from 'next'
 const withNextIntl = createNextIntlPlugin('./src/i18n/request.ts')
 
 const nextConfig: NextConfig = {
+  // 短时间内切回同一榜单时复用页面，避免再次请求服务端组件。
+  experimental: {
+    staleTimes: { dynamic: 5 * 60 },
+  },
   images: {
     dangerouslyAllowLocalIP: true,
     remotePatterns: [
