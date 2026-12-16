@@ -16,10 +16,10 @@ import {
 } from '@tanstack/react-table'
 import { useLocale, useTranslations } from 'next-intl'
 
+import { ClickableHoverCard } from '@/components/clickable-hover-card'
 import { ImageWithSkeleton } from '@/components/image-with-skeleton'
 import { TableHeaderControls } from '@/components/table-header-controls'
 import { TablePagination } from '@/components/table-pagination'
-import { HoverCard, HoverCardTrigger, HoverCardContent } from '@/components/ui/hover-card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { rewriteGalleryUrlForExhentai } from '@/lib/gallery-url'
 import { hydrateTableStoreOnce, useTableStore } from '@/lib/stores/table-store'
@@ -398,29 +398,26 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
 
           return (
             <CellWrapper>
-              <HoverCard openDelay={50} closeDelay={100}>
-                <HoverCardTrigger asChild>
-                  <div className="w-full">
-                    <Link
-                      href={galleryHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="block w-full break-all"
-                    >
-                      {info.getValue()}
-                    </Link>
-                    <PreloadImage src={previewUrl} width={previewWidth} height={previewHeight} />
-                  </div>
-                </HoverCardTrigger>
-                <HoverCardContent side="left" className="p-1">
+              <ClickableHoverCard
+                openDelay={50}
+                side="left"
+                className="p-1"
+                content={
                   <ImageWithSkeleton
                     src={previewUrl}
                     alt={info.getValue() as string}
                     width={previewWidth}
                     height={previewHeight}
                   />
-                </HoverCardContent>
-              </HoverCard>
+                }
+              >
+                <div className="w-full">
+                  <Link href={galleryHref} target="_blank" rel="noopener noreferrer" className="block w-full break-all">
+                    {info.getValue()}
+                  </Link>
+                  <PreloadImage src={previewUrl} width={previewWidth} height={previewHeight} />
+                </div>
+              </ClickableHoverCard>
             </CellWrapper>
           )
         },

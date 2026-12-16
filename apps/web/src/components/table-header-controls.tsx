@@ -6,8 +6,8 @@ import { Table, VisibilityState } from '@tanstack/react-table'
 import { ExternalLink, Filter, Search, Settings, Tags, X } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 
+import { ClickableHoverCard } from '@/components/clickable-hover-card'
 import { Button } from '@/components/ui/button'
-import { HoverCard, HoverCardTrigger, HoverCardContent } from '@/components/ui/hover-card'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Switch } from '@/components/ui/switch'
 import { VirtualizedFilterList } from '@/components/virtualized-filter-list'
@@ -19,7 +19,12 @@ import {
 } from '@/lib/table-tag-selection'
 import { cn } from '@/lib/utils'
 
-type TagFilterMode = 'or' | 'and'
+const tagFilterModes = [
+  { mode: 'or', label: 'matchAnyShort', hint: 'matchAnyHint' },
+  { mode: 'and', label: 'matchAllShort', hint: 'matchAllHint' },
+] as const
+
+type TagFilterMode = (typeof tagFilterModes)[number]['mode']
 
 interface TableHeaderControlsProps<TData> {
   table: Table<TData>
@@ -279,46 +284,26 @@ export function TableHeaderControls<TData>({
 
               {/* 标签匹配模式只影响标签筛选，因此放在标签弹窗内部。 */}
               <div className="inline-flex rounded-md border border-zinc-200 bg-zinc-50 p-0.5 dark:border-zinc-700 dark:bg-zinc-800">
-                <HoverCard openDelay={80} closeDelay={100}>
-                  <HoverCardTrigger asChild>
-                    <Button
-                      variant={tagFilterMode === 'or' ? 'default' : 'ghost'}
-                      size="sm"
-                      className={`h-7 px-2.5 text-xs ${tagFilterMode === 'or' ? '' : 'text-zinc-700 dark:text-zinc-300'}`}
-                      onClick={() => onTagFilterModeChange('or')}
-                    >
-                      {t('matchAnyShort')}
-                    </Button>
-                  </HoverCardTrigger>
-                  <HoverCardContent
+                {tagFilterModes.map(({ mode, label, hint }) => (
+                  <ClickableHoverCard
+                    key={mode}
+                    openDelay={80}
                     side="bottom"
                     align="start"
                     sideOffset={6}
                     className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1.5 text-xs leading-tight text-zinc-700 shadow-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+                    content={t(hint)}
                   >
-                    {t('matchAnyHint')}
-                  </HoverCardContent>
-                </HoverCard>
-                <HoverCard openDelay={80} closeDelay={100}>
-                  <HoverCardTrigger asChild>
                     <Button
-                      variant={tagFilterMode === 'and' ? 'default' : 'ghost'}
+                      variant={tagFilterMode === mode ? 'default' : 'ghost'}
                       size="sm"
-                      className={`h-7 px-2.5 text-xs ${tagFilterMode === 'and' ? '' : 'text-zinc-700 dark:text-zinc-300'}`}
-                      onClick={() => onTagFilterModeChange('and')}
+                      className={cn('h-7 px-2.5 text-xs', tagFilterMode !== mode && 'text-zinc-700 dark:text-zinc-300')}
+                      onClick={() => onTagFilterModeChange(mode)}
                     >
-                      {t('matchAllShort')}
+                      {t(label)}
                     </Button>
-                  </HoverCardTrigger>
-                  <HoverCardContent
-                    side="bottom"
-                    align="start"
-                    sideOffset={6}
-                    className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1.5 text-xs leading-tight text-zinc-700 shadow-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
-                  >
-                    {t('matchAllHint')}
-                  </HoverCardContent>
-                </HoverCard>
+                  </ClickableHoverCard>
+                ))}
               </div>
 
               <div className="relative">
