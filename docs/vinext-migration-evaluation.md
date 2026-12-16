@@ -94,7 +94,7 @@ npx @vinext/cloudflare deploy --warm-cache   # 部署到 Workers，并在切流�
 | 评估时 `middleware.ts` 放在 `apps/web` 根目录，页面在 `src/app` | Next 16.4.3 能识别根目录的文件。vinext 在这种布局下只找 `src/proxy.*` 和 `src/middleware.*`。忽略语言路由后，`/about` 会被当成 `[locale]=about`，由 layout 的 `notFound()` 返回 404（1.4 之前是 500）。根页面自己做跳转，单测 `/` 发现不了这个问题 | 已迁至 `src/proxy.ts`，试跑 vinext 时复测 `/about` 的语言重定向 | 需实测 |
 | [tsconfig.json](../apps/web/tsconfig.json) 的 `paths`：`"react": ["./node_modules/@types/react"]`（monorepo 重构时加的） | vinext 会读 tsconfig 的 `paths`，把不带 `*` 的键转成锚定的 Vite `resolve.alias`，作用于所有 JS/TS 导入，只跳过 `next/*` 的几个 shim。`react` 不在跳过名单里，运行时的 `import 'react'` 会被改写到 `node_modules/@types/react`，而它的 `exports` 只有 `types` 条件，解析会失败。Next 下构建正常。这条结论来自 1.4.0 源码，未实际运行 vinext 验证 | 删掉这一项。已用覆盖 `paths` 的 tsconfig 跑过 `tsc --noEmit`：删掉后类型检查通过，`@types/react` 照常从 `node_modules` 解析。可以先在 OpenNext 下删 | 需改动 |
 | next-intl：6 个 client 组件使用其 hooks，结构为 Provider(client) → page(server) → client 组件 | `vinext check` 1.2.0 起标为支持。[#177](https://github.com/cloudflare/vinext/issues/177) 仍未关闭，但上游说明已由 [#3513](https://github.com/cloudflare/vinext/pull/3513) 修复，next-intl 官方 playground 和 App Router 示例在 vinext CI 的 Workers 生产构建上通过 | 在 `vite dev` 和生产构建（workerd）下实测中英文切换和这 6 个组件；`createNextIntlPlugin` 可去掉，vinext 会自动识别 `src/i18n/request.ts` | 需实测 |
-| [locale-html.tsx](../apps/web/src/components/locale-html.tsx)：根布局里由 client 组件渲染 `<html lang>`，locale 来自 `useParams` | vinext 的 `useParams` 在 App Router 下返回整条路由的参数，不按 segment 截断，和 Next 一致，所以在 `[locale]` 之上的根布局里也能拿到 locale。vinext 的测试里有 client 组件渲染 `<html>` 的用例（global-error、next-intl 示例的 not-found），但没有在根布局里这样做的 | 实测 SSR 输出的 `lang`、切换语言后 `lang` 是否更新、`ThemeToggle` 加的 `dark` class 是否保留 | 需实测 |
+| [locale-html.tsx](../apps/web/src/components/locale-html.tsx)：根布局里由 client 组件渲染 `<html lang data-theme>`，locale 来自 `useParams`，初始主题来自 Cookie | vinext 的 `useParams` 在 App Router 下返回整条路由的参数，不按 segment 截断，和 Next 一致，所以在 `[locale]` 之上的根布局里也能拿到 locale。vinext 的测试里有 client 组件渲染 `<html>` 的用例（global-error、next-intl 示例的 not-found），但没有在根布局里这样做的 | 实测 SSR 输出的 `lang` 和 `data-theme`，切换语言后 `lang` 是否更新、主题是否保留 | 需实测 |
 | `next/image` 远程 `fill` 图（ehgt.org，[image-with-skeleton.tsx](../apps/web/src/components/image-with-skeleton.tsx)） | 直接渲染为 `<img src="https://ehgt.org/...">`，不经过 `/_next/image`；`remotePatterns` 仍会校验 | 决定是否保留同源代理和缓存，见下一节 | 行为变化 |
 | [custom-worker.ts](../apps/web/custom-worker.ts)：包装 OpenNext worker，给 `/_next/image` 加 30 天 Cache API 缓存 | 依赖 `.open-next/worker.js`，无法沿用；vinext 访问绑定不需要自定义入口 | 删除，或按新的图片方案重写；同时从 `tsconfig` 的 `include` 里去掉 | 需改动 |
 | [open-next.config.ts](../apps/web/open-next.config.ts)：`staticAssetsIncrementalCache` | 不再使用；对应能力是 vinext 的缓存 adapter | 删除；以后需要页面缓存时再配 adapter | 需改动 |
@@ -205,7 +205,7 @@ pnpm dlx vinext init --platform=cloudflare --ignore-wrangler-config
 - [ ] vinext 能识别 `src/proxy.ts`，默认语言下 `/about` 重定向到 `/en/about`，无效路径返回 404
 - [ ] tsconfig 里没有 `react` 映射，`vite dev` 下 `react` 正常解析
 - [ ] 中英文切换正常，6 个使用 next-intl 的 client 组件在 `vite dev` 下没有 intl context 报错
-- [ ] `<html lang>` 在 SSR 输出和切换语言后都正确，`ThemeToggle` 的 `dark` class 切换语言后保留
+- [ ] `<html lang data-theme>` 在 SSR 输出和切换语言后都正确，手动选择深色和跟随系统深色时刷新均无闪烁
 - [ ] 同样的检查在生产构建（workerd）下通过
 - [ ] 首页和 `/api/data` 通过 `cloudflare:workers` 的 `env` 正常查询 D1
 - [ ] 决定图片方案：接受直连 ehgt.org，或用 `loader` + route handler 保留代理和缓存
