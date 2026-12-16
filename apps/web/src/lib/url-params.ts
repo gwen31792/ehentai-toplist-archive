@@ -1,15 +1,4 @@
-/**
- * URL 参数验证工具
- *
- * 设计决策：使用简单函数而非 Zod
- *
- * 对于 URL 参数，"宽容"比"严格"更合适：
- * - 用户可能手动修改 URL、书签过期、时区不一致
- * - 这些是正常情况，不应该导致错误
- * - 无效参数静默 fallback 到默认值，用户体验不中断
- *
- * Zod 适合外部数据（爬虫解析 HTML），不适合这种场景。
- */
+// 遇到无效参数时，页面只回退对应字段，API 在查询前返回 400。
 
 import { TOPLIST_PERIOD_TYPES, type PeriodType } from '@ehentai-toplist-archive/db'
 import { isValid, parse } from 'date-fns'
@@ -45,10 +34,10 @@ export function validateDateRange(date: Date | null): date is Date {
   return date >= MIN_DATE && date <= maxDate
 }
 
-/**
- * 验证周期类型，无效则返回默认值 'day'
- */
-export function validatePeriodType(type: string | null): PeriodType {
-  if (!type) return 'day'
-  return TOPLIST_PERIOD_TYPES.includes(type as PeriodType) ? (type as PeriodType) : 'day'
+export function isValidListDate(value: string): boolean {
+  return validateDateRange(parseDate(value))
+}
+
+export function isPeriodType(value: string | null): value is PeriodType {
+  return TOPLIST_PERIOD_TYPES.some(period => period === value)
 }

@@ -16,6 +16,7 @@ pnpm nx dev web              # 开发服务器（Turbopack）
 pnpm nx build web            # 生产构建
 pnpm nx lint web             # Lint 检查
 pnpm nx typecheck web        # 类型检查
+pnpm nx test web             # 页面与 API 参数校验，使用模拟 D1
 
 # 全仓检查和格式化
 pnpm nx run-many -t lint typecheck
@@ -82,23 +83,12 @@ Web 和 Crawler 从 `@ehentai-toplist-archive/db` 导入数据库表、类型和
 - `periodTypeSchema` - 周期类型验证
 - `galleryInsertSchema` - Gallery 插入数据验证（drizzle-zod 生成）
 
-### Web 应用：简单函数优于 Zod
+### Web 页面和 API 参数校验
 
-Web 的 URL/API 参数验证使用简单函数（`apps/web/src/lib/url-params.ts`），不使用 Zod。
+日期和周期规则简单，页面与 API 共用 `apps/web/src/lib/url-params.ts` 中的 `isValidListDate` 和 `isPeriodType`，不引入 Zod。日期必须是 `YYYY-MM-DD` 格式的真实日期，范围从 2023-11-15 到 UTC 当天，含首尾两天。
 
-**原因**：对于 URL 参数，"宽容"比"严格"更合适：
-- 用户可能手动修改 URL、书签过期、时区不一致
-- 这些是正常情况，不应该导致页面崩溃
-- 无效参数静默 fallback 到默认值，用户体验不中断
-
-```typescript
-// ✅ Web 应用：宽容处理，无效就用默认值
-const parsed = parseDate(dateParam)
-const date = validateDateRange(parsed) ? parsed : getUtcToday()
-
-// ❌ 避免：Zod 会把"无效参数"升级为"程序错误"
-const result = schema.safeParse(dateStr)  // 验证失败需要额外处理
-```
+- 页面只回退缺失或无效的字段。`date` 默认取 UTC 当天，`period_type` 默认取 `day`。
+- `GET /api/data` 要求 `list_date` 和 `period_type` 均有效。缺参或参数无效时返回 400，不查询 D1。参数有效但榜单为空时返回 200 和 `[]`。
 
 ### Crawler：Zod 适合解析外部数据
 

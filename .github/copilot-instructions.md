@@ -28,7 +28,7 @@
 
 ## Validation & types
 
-**Web 应用**：使用简单函数验证 URL/API 参数（`apps/web/src/lib/url-params.ts`），无效参数静默 fallback 到默认值。不使用 Zod，因为 URL 参数需要"宽容"处理。
+Web 页面与 API 共用 `apps/web/src/lib/url-params.ts` 中的日期和周期校验函数，不引入 Zod。页面只回退缺失或无效的字段。`GET /api/data` 缺参或参数无效时在查询 D1 前返回 400，合法空榜返回 200 和 `[]`。
 
 **Crawler**：使用 Zod 验证外部 HTML 解析结果（`apps/crawler/src/schemas.ts`），解析失败抛出明确错误。
 

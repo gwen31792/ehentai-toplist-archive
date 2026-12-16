@@ -9,7 +9,7 @@ import {
 import { getCloudflareContext } from '@opennextjs/cloudflare'
 import { and, eq, getTableColumns } from 'drizzle-orm'
 
-import { parseDate, validateDateRange, validatePeriodType } from '@/lib/url-params'
+import { isPeriodType, isValidListDate } from '@/lib/url-params'
 
 export interface ResolvedToplistParams {
   selectedDateString: string
@@ -32,11 +32,9 @@ export function resolveToplistParams({
   dateParam: string | null
   periodTypeParam: string | null
 }): ResolvedToplistParams {
-  const parsedDate = parseDate(dateParam)
-
   return {
-    selectedDateString: validateDateRange(parsedDate) && dateParam ? dateParam : getUtcTodayDateString(),
-    selectedType: validatePeriodType(periodTypeParam),
+    selectedDateString: dateParam && isValidListDate(dateParam) ? dateParam : getUtcTodayDateString(),
+    selectedType: isPeriodType(periodTypeParam) ? periodTypeParam : 'day',
   }
 }
 

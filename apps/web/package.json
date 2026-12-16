@@ -7,6 +7,7 @@
     "analyze": "next experimental-analyze",
     "build": "next build",
     "dev": "next dev",
+    "test": "node --import tsx --test test/*.test.mjs",
     "lint:fix": "pnpm -w exec oxlint --fix apps/web/src && pnpm -w exec oxfmt --write apps/web/src",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
@@ -49,6 +50,9 @@
       "@ehentai-toplist-archive/db"
     ],
     "targets": {
+      "test": {
+        "dependsOn": ["^build"]
+      },
       "typecheck": {
         "executor": "nx:run-commands",
         "options": {

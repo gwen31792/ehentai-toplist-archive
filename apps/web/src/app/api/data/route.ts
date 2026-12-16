@@ -1,8 +1,7 @@
 import type { NextRequest } from 'next/server'
 
-import { TOPLIST_PERIOD_TYPES, type PeriodType } from '@ehentai-toplist-archive/db'
-
 import { queryToplistItems } from '@/lib/toplist-data'
+import { isPeriodType, isValidListDate } from '@/lib/url-params'
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url)
@@ -13,10 +12,13 @@ export async function GET(request: NextRequest) {
     return Response.json({ error: 'Missing required query parameters.' }, { status: 400 })
   }
 
-  const isPeriodType = (value: string): value is PeriodType => TOPLIST_PERIOD_TYPES.includes(value as PeriodType)
-
   if (!isPeriodType(periodTypeParam)) {
     return Response.json({ error: 'Invalid period_type value.' }, { status: 400 })
+  }
+
+  // 分表只检查年份，必须先拦截无效日期，避免它和合法的空榜都返回 200。
+  if (!isValidListDate(listDateParam)) {
+    return Response.json({ error: 'Invalid list_date value.' }, { status: 400 })
   }
 
   try {
