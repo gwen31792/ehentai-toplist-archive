@@ -1,4 +1,4 @@
-import { dateStringSchema, galleryInsertSchema, periodTypeSchema } from '@ehentai-toplist-archive/db'
+import { dateStringSchema, galleryInsertSchema, periodTypeSchema } from '@ehentai-toplist-archive/db/zod'
 import { z } from 'zod'
 
 // =============================================================================

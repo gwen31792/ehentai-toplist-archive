@@ -1,23 +1,21 @@
 // =============================================================================
 // Database Client
 // =============================================================================
-export { createDbClient } from './client'
+export { createDbClient } from './client.js'
 
 // =============================================================================
 // Database Schema（Drizzle 表定义）
 // =============================================================================
-export { galleryPreviewAssetsTable } from './schema/gallery-preview-assets'
+export { galleryPreviewAssetsTable } from './schema/gallery-preview-assets.js'
 
-export { galleriesTable } from './schema/galleries'
+export { galleriesTable } from './schema/galleries.js'
 
-export { getToplistItemsTableByYear } from './schema/toplist-items'
+export { getToplistItemsTableByYear } from './schema/toplist-items.js'
 
 // =============================================================================
 // Types（从 Drizzle 推导）
 // =============================================================================
-export { type Gallery, type GalleryPreviewAsset, type QueryResponseItem } from './types'
+export type { Gallery, GalleryPreviewAsset, QueryResponseItem } from './types.js'
 
-// =============================================================================
-// Zod Schemas（从 Drizzle 生成 + 业务加强）
-// =============================================================================
-export { TOPLIST_PERIOD_TYPES, dateStringSchema, periodTypeSchema, type PeriodType, galleryInsertSchema } from './zod'
+// Web 和 Crawler 共用周期常量。校验规则通过独立入口加载。
+export { TOPLIST_PERIOD_TYPES, type PeriodType } from './period-type.js'

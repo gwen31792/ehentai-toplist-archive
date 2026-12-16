@@ -2,8 +2,8 @@
 // 数据库相关的 Zod Schemas（Drizzle-first）
 // =============================================================================
 
-export { dateStringSchema } from './date'
+export { dateStringSchema } from './date.js'
 
-export { TOPLIST_PERIOD_TYPES, periodTypeSchema, type PeriodType } from './period-type'
+export { periodTypeSchema } from './period-type.js'
 
-export { galleryInsertSchema } from './gallery'
+export { galleryInsertSchema } from './gallery.js'

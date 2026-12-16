@@ -75,7 +75,9 @@ const db = createDbClient(getCloudflareContext().env)
 
 ### Zod 使用场景
 
-Zod schema 在 `packages/db/src/zod/` 定义，**仅用于 Crawler 解析外部数据**：
+Web 和 Crawler 从 `@ehentai-toplist-archive/db` 导入数据库表、类型和周期常量。周期值统一定义在 `packages/db/src/period-type.ts`。运行 `pnpm nx test db` 可验证主入口不加载 Zod，且校验入口复用同一份周期值。
+
+只有 Crawler 从 `@ehentai-toplist-archive/db/zod` 导入以下基础规则，用于解析外部数据。抓取相关的业务校验定义在 `apps/crawler/src/schemas.ts`。
 - `dateStringSchema` - 日期字符串验证（YYYY-MM-DD 格式）
 - `periodTypeSchema` - 周期类型验证
 - `galleryInsertSchema` - Gallery 插入数据验证（drizzle-zod 生成）

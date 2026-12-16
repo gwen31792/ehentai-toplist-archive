@@ -1,6 +1,5 @@
-import { galleriesTable } from './schema/galleries'
-import { galleryPreviewAssetsTable } from './schema/gallery-preview-assets'
-
+import type { galleriesTable } from './schema/galleries.js'
+import type { galleryPreviewAssetsTable } from './schema/gallery-preview-assets.js'
 import type { InferSelectModel } from 'drizzle-orm'
 
 // =============================================================================
