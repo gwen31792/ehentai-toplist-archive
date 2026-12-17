@@ -5,7 +5,7 @@ import { z } from 'zod'
 // 解析结果验证 Schemas
 // =============================================================================
 
-// 两种页面都沿用原站的 YYYY-MM-DD HH:mm。只提供日期时不补零点，也不做时区转换。
+// 榜单沿用原站时间，gdata 在进入此处前已转换为 UTC 分钟。只有日期时不补零点。
 const publishedTimeSchema = z.preprocess(
   value => (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') || null : value),
   z.union([dateStringSchema, z.templateLiteral([dateStringSchema, ' ', z.iso.time({ precision: -1 })])]).nullable(),
@@ -37,7 +37,7 @@ export const previewUrlSchema = z
   .refine(value => parseSiteUrl(value, 'https://ehgt.org') !== null, 'Expected an HTTPS image URL on ehgt.org')
 const galleryPreviewSchema = previewUrlSchema.or(z.literal('unavailable'))
 
-// 详情请求会带上登录 Cookie，只允许指向当前画廊的原站链接。
+// gdata 从已入库的原站链接提取 token，路径必须对应当前画廊。
 export const parsedGallerySchema = galleryInsertSchema
   .extend({
     gallery_id: galleryIdSchema,
@@ -78,9 +78,48 @@ export const crawlResultSchema = z.object({
 // update-gallery 解析结果 Schemas
 // =============================================================================
 
-/**
- * 从 gallery 详情页解析出的数据
- */
+// 先独立提取 ID，确保同一 ID 的一条坏数据也能触发重复检测。
+export const gdataResponseSchema = z.object({ gmetadata: z.array(z.unknown()), error: z.never().optional() })
+export const gdataIdSchema = z.object({ gid: galleryIdSchema })
+
+// API 常用十进制字符串表示数字。避免把空字符串、布尔值或指数写法隐式转为有效值。
+const unsignedInteger = z.union([z.number(), z.string().regex(/^\d+$/).transform(Number)]).pipe(z.int().positive())
+const metadataText = z
+  .string()
+  .trim()
+  .nullish()
+  .transform(value => (value && value !== 'unavailable' ? value : null))
+
+export const gdataItemSchema = gdataIdSchema.extend({
+  token: z.string().regex(/^[a-zA-Z0-9]+$/),
+  error: z.never().optional(),
+  expunged: z.boolean().optional(),
+  category: metadataText,
+  uploader: metadataText,
+  // 9999-12-31 23:59:59 UTC，确保后续 ISO 转换始终使用四位年份且不会抛错。
+  posted: unsignedInteger.pipe(z.number().max(253402300799)).nullish(),
+  filecount: unsignedInteger.nullish(),
+  rating: z
+    .union([
+      z.number(),
+      z
+        .string()
+        .regex(/^\d+(?:\.\d+)?$/)
+        .transform(Number),
+    ])
+    .nullish(),
+  tags: z
+    .array(
+      z
+        .string()
+        .trim()
+        .regex(/^[^:\s]+:\s*\S/),
+    )
+    .nullish(),
+  thumb: metadataText,
+})
+
+// 转换后再次检查字段范围、原站种子链接和图片域名。
 export const galleryDetailsSchema = z.object({
   tags: z.string().min(1).nullable(),
   galleryType: z.string().min(1).nullable(),

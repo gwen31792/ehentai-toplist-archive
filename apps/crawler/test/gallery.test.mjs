@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 
 import { crawlToplistPage, parseToplistHtml } from '../src/crawl-toplist.ts'
@@ -8,39 +7,9 @@ import { syncGalleryPreviewAsset } from '../src/preview-assets.ts'
 import { parsedGallerySchema } from '../src/schemas.ts'
 import { handleUpdateGallery } from '../src/update-gallery.ts'
 
-const galleryUrl = 'https://e-hentai.org/g/101/0123456789/'
+import { setup } from './gallery-fixture.mjs'
 
-// 用内存 SQLite 执行 Drizzle 生成的 SQL，只模拟抓取任务使用的 D1 和网络接口。
-function setup(t, fetch) {
-  const db = new DatabaseSync(':memory:')
-  t.after(() => db.close())
-  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 5, 15) })
-  db.exec(`
-    CREATE TABLE galleries (
-      gallery_id INTEGER PRIMARY KEY, gallery_name TEXT, gallery_type TEXT, tags TEXT, tags_zh TEXT,
-      published_time TEXT, uploader TEXT, gallery_length INTEGER, points INTEGER, rating REAL,
-      torrents_url TEXT, preview_url TEXT, gallery_url TEXT, updated_at TEXT
-    );
-    CREATE TABLE toplist_items_2026 (gallery_id INTEGER, rank INTEGER, list_date TEXT, period_type TEXT);
-  `)
-  const env = {
-    DB: {
-      prepare(sql) {
-        const statement = db.prepare(sql)
-        return {
-          bind: (...params) => ({
-            raw: () => statement.all(...params).map(Object.values),
-            run: () => statement.run(...params),
-          }),
-        }
-      },
-      batch: statements => statements.map(statement => statement.run()),
-    },
-    KV: { get: async () => new Map() },
-    FETCH_DO: { idFromName: name => name, get: () => ({ fetch }) },
-  }
-  return { db, env }
-}
+const galleryUrl = 'https://e-hentai.org/g/101/0123456789/'
 
 test('榜单拒绝空白标题、非法详情链接和非正整数页数', () => {
   const gallery = { gallery_id: 101, gallery_name: ' Test ', gallery_url: ` ${galleryUrl} `, published_time: null }
@@ -84,11 +53,12 @@ test('预览图尺寸同步跳过历史外站链接和占位值，不发起请�
   assert.equal(db.prepare("SELECT count(*) AS n FROM gallery_preview_assets WHERE sync_status = 'skipped'").get().n, 3)
 })
 
-test('详情回填解析原站种子链接，缺图占位值不覆盖已有预览图', async t => {
-  const html = `<div id="gleft"><div id="gd1"><div style="background:url(unavailable)"></div></div></div>
-    <a onclick="return popUp('https://e-hentai.org/gallerytorrents.php?gid=101&amp;t=0123456789',610,590)">Torrent Download</a>
-    <div id="taglist"><table><tr><td class="tc">artist:</td><td><div class="gt"><a>test</a></div></td></tr></table></div>`
-  const { db, env } = setup(t, () => new Response(html))
+test('零种子也还原原站种子页链接，缺图占位值不覆盖已有预览图', async t => {
+  const { db, env } = setup(t, () =>
+    Response.json({
+      gmetadata: [{ gid: 101, token: '0123456789', filecount: '38', torrentcount: '0', thumb: 'unavailable' }],
+    }),
+  )
   t.mock.method(globalThis, 'setTimeout', callback => callback())
   t.mock.method(console, 'log', () => undefined)
   const previewUrl = 'https://ehgt.org/w/cover.webp'
@@ -105,10 +75,9 @@ test('详情回填解析原站种子链接，缺图占位值不覆盖已有预�
 
 test('前 100 条链接为空时，首轮就能选中有效链接，计数与取数一致', async t => {
   const requests = []
-  const { db, env } = setup(t, url => {
-    requests.push(new URL(url).searchParams.get('to'))
-    return new Response(`<table><tr><td class="gdt1">Length:</td><td class="gdt2">42 pages</td></tr></table>
-      <div id="taglist"><table><tr><td class="tc">artist:</td><td><div class="gt"><a>test</a></div></td></tr></table></div>`)
+  const { db, env } = setup(t, (url, init) => {
+    requests.push(JSON.parse(init.body).gidlist)
+    return Response.json({ gmetadata: [{ gid: 101, token: '0123456789', filecount: '42', tags: ['artist:test'] }] })
   })
   // 本地模拟请求无需等待真实抓取间隔。
   t.mock.method(globalThis, 'setTimeout', callback => callback())
@@ -125,14 +94,14 @@ test('前 100 条链接为空时，首轮就能选中有效链接，计数与取
   insert.run(109, 'https://example.org/g/109/abc/', null)
   const log = t.mock.method(console, 'log', () => undefined)
   await handleUpdateGallery(env)
-  assert.deepEqual(requests, [galleryUrl])
+  assert.deepEqual(requests, [[[101, '0123456789']]])
   assert.ok(log.mock.calls.some(call => call.arguments[0] === 'Total galleries needing update: 1'))
   const updated = db.prepare('SELECT * FROM galleries WHERE gallery_id = 101').get()
   assert.equal(updated.gallery_length, 42)
   assert.equal(updated.tags, 'a:test')
   assert.equal(updated.updated_at, '2026-06-15')
   await handleUpdateGallery(env)
-  assert.deepEqual(requests, [galleryUrl])
+  assert.deepEqual(requests, [[[101, '0123456789']]])
   assert.ok(log.mock.calls.some(call => call.arguments[0] === 'Total galleries needing update: 0'))
 })
 

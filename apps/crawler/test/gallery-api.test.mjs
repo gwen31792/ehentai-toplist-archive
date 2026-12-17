@@ -1,0 +1,359 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { crawlToplistPage } from '../src/crawl-toplist.ts'
+import { handleUpdateGallery } from '../src/update-gallery.ts'
+
+import { setup } from './gallery-fixture.mjs'
+
+const HOUR = 3600
+const tokenFor = gid => 'abc' + gid
+const urlFor = gid => `https://e-hentai.org/g/${gid}/${tokenFor(gid)}`
+const metadata = (gid, fields = {}) => ({ gid, token: tokenFor(gid), filecount: '38', ...fields })
+const responseFor = pairs => Response.json({ gmetadata: pairs.map(([gid]) => metadata(gid)) })
+
+// 保留原请求，断言放在任务外面，避免被爬虫的异常处理吞掉。
+function setupApi(t, size, respond = responseFor) {
+  const requests = []
+  const waits = []
+  const { db, env } = setup(t, (url, init) => {
+    const target = new URL(url).searchParams.get('to')
+    const body = init?.body && JSON.parse(init.body)
+    requests.push({ target, init, body })
+    return respond(body?.gidlist, target)
+  })
+  env.IPB_MEMBER_ID = 'test'
+  env.STAR = 'test'
+  t.mock.method(globalThis, 'setTimeout', (callback, ms) => {
+    waits.push(ms)
+    callback()
+  })
+  const log = t.mock.method(console, 'log', () => undefined)
+  const warn = t.mock.method(console, 'warn', () => undefined)
+  const insert = db.prepare('INSERT INTO galleries(gallery_id, gallery_url) VALUES(?,?)')
+  for (let gid = 1; gid <= size; gid++) insert.run(gid, urlFor(gid) + (gid % 2 ? '/' : ''))
+  const row = id => db.prepare('SELECT * FROM galleries WHERE gallery_id=?').get(id)
+  return { db, env, requests, waits, row, log, warn }
+}
+
+for (const [size, batches] of [
+  [0, []],
+  [1, [1]],
+  [25, [25]],
+  [26, [25, 1]],
+  [100, [25, 25, 25, 25]],
+]) {
+  test(`详情任务对 ${size} 条记录只发 ${batches.length} 次匿名 gdata 请求`, async t => {
+    const { env, requests, waits, db } = setupApi(t, size)
+    await handleUpdateGallery(env)
+    assert.deepEqual(
+      requests.map(r => r.body.gidlist.length),
+      batches,
+    )
+    for (const { target, init, body } of requests) {
+      assert.equal(target, 'https://api.e-hentai.org/api.php')
+      assert.equal(init.method, 'POST')
+      assert.equal(init.redirect, 'manual')
+      assert.ok(init.signal instanceof AbortSignal)
+      const headers = new Headers(init.headers)
+      assert.equal(headers.get('Content-Type'), 'application/json')
+      assert.equal(headers.has('Cookie'), false)
+      assert.equal(body.method, 'gdata')
+      assert.equal(body.namespace, 1)
+    }
+    assert.deepEqual(
+      requests.flatMap(r => r.body.gidlist),
+      Array.from({ length: size }, (_, i) => [i + 1, tokenFor(i + 1)]),
+    )
+    assert.deepEqual(
+      waits,
+      batches.slice(1).map(() => 5000),
+    )
+    assert.equal(db.prepare("SELECT count(*) AS n FROM galleries WHERE updated_at='2026-06-15'").get().n, size)
+  })
+}
+
+test('100 条均无有效详情时只写检查日期，下一轮选中第 101 条，仍按月复查', async t => {
+  const { env, db, requests, row, log } = setupApi(t, 101, pairs => {
+    if (pairs[0][0] === 101) return responseFor(pairs)
+    return Response.json({ gmetadata: pairs.map(([gid]) => ({ gid, error: 'unavailable' })) })
+  })
+  db.exec("UPDATE galleries SET tags='a:old', gallery_length=27")
+  db.exec("UPDATE galleries SET updated_at='2025-12-01' WHERE gallery_id=101")
+  const now = Date.now()
+  await handleUpdateGallery(env)
+  assert.equal(requests.length, 4)
+  assert.equal(
+    db
+      .prepare(
+        "SELECT count(*) AS n FROM galleries WHERE updated_at='2026-06-15' AND tags='a:old' AND gallery_length=27",
+      )
+      .get().n,
+    100,
+  )
+  assert.equal(row(101).updated_at, '2025-12-01')
+
+  t.mock.timers.setTime(now + HOUR * 1000)
+  await handleUpdateGallery(env)
+  assert.deepEqual(requests[4].body.gidlist, [[101, tokenFor(101)]])
+  assert.ok(log.mock.calls.some(call => call.arguments[0] === 'Total galleries needing update: 1'))
+  assert.equal(requests.length, 5)
+  assert.equal(row(101).updated_at, '2026-06-15')
+  assert.equal(row(101).gallery_length, 38)
+
+  t.mock.timers.setTime(Date.UTC(2026, 6, 15))
+  await handleUpdateGallery(env)
+  assert.equal(requests.length, 5)
+  t.mock.timers.setTime(Date.UTC(2026, 6, 16))
+  await handleUpdateGallery(env)
+  assert.equal(requests.length, 9)
+  assert.equal(row(1).updated_at, '2026-07-16')
+})
+
+test('重复、缺项、错误 token、空详情、非法数字和图片只写检查日期，不影响有效条目', async t => {
+  const { env, row, log, warn } = setupApi(t, 12, () =>
+    Response.json({
+      gmetadata: [
+        metadata(12, { filecount: 66 }),
+        metadata(99),
+        metadata(2),
+        { gid: 2, error: 'duplicate' },
+        { gid: 3, error: 'key missing' },
+        metadata(4, { token: 'wrong' }),
+        { gid: 5, token: tokenFor(5), tags: [] },
+        metadata(6, { rating: '' }),
+        metadata(7, { filecount: 0 }),
+        metadata(8, { posted: '9999999999999999' }),
+        metadata(9, { thumb: 'https://example.com/wrong' }),
+        metadata(10, { filecount: '1.5' }),
+        metadata(11, { rating: '5.1' }),
+        null,
+      ],
+    }),
+  )
+  await handleUpdateGallery(env)
+  for (let id = 1; id <= 11; id++) {
+    assert.equal(row(id).updated_at, '2026-06-15')
+    assert.equal(row(id).gallery_length, null)
+    assert.equal(row(id).torrents_url, null)
+  }
+  assert.equal(row(12).gallery_length, 66)
+  assert.equal(row(99), undefined)
+  assert.doesNotMatch(
+    JSON.stringify([...log.mock.calls, ...warn.mock.calls].map(c => c.arguments)),
+    /abc12|key missing|https:/,
+  )
+})
+
+test('原站不可见的旧占位记录仍用可用元数据回填，标题、积分和旧版 ID 保持不变', async t => {
+  const sample = {
+    current_gid: 99,
+    category: 'Doujinshi',
+    posted: '1797431077',
+    rating: '4.51',
+    uploader: 'Author',
+    thumb: 'https://ehgt.org/w/cover.webp',
+    torrentcount: '0',
+    expunged: false,
+    title: 'Changed',
+    tags: ['male:first', 'artist:test', 'female:second', 'artist:extra', 'language:english', 'unknown:name'],
+  }
+  const { db, env, row } = setupApi(
+    t,
+    3,
+    () =>
+      new Response(
+        JSON.stringify({
+          gmetadata: [
+            metadata(2, { ...sample, expunged: true }),
+            metadata(1, sample),
+            metadata(3, { rating: '0', tags: [], uploader: '(Disowned)', thumb: 'unavailable' }),
+          ],
+        }),
+        { headers: { 'Content-Type': 'text/html' } },
+      ),
+  )
+  db.exec(`UPDATE galleries SET gallery_name='Original', gallery_length=-1, published_time='unavailable', points=5000, uploader='unavailable', preview_url='unavailable', torrents_url='unavailable', updated_at='2026-04-01';
+    UPDATE galleries SET tags='a:old',tags_zh='a:旧',preview_url='https://ehgt.org/old.webp',uploader='Old',published_time='2026-02-04 12:54' WHERE gallery_id=3`)
+  const translate = t.mock.method(
+    env.KV,
+    'get',
+    async () =>
+      new Map([
+        ['a:test', '测试'],
+        ['l:english', '英语'],
+      ]),
+  )
+  await handleUpdateGallery(env)
+  for (const id of [1, 2]) {
+    assert.deepEqual(
+      { ...row(id) },
+      {
+        gallery_id: id,
+        gallery_url: urlFor(id) + (id === 1 ? '/' : ''),
+        gallery_name: 'Original',
+        points: 5000,
+        gallery_type: 'Doujinshi',
+        gallery_length: 38,
+        published_time: '2026-12-16 14:24',
+        rating: 4.51,
+        uploader: 'Author',
+        preview_url: 'https://ehgt.org/w/cover.webp',
+        torrents_url: `https://e-hentai.org/gallerytorrents.php?gid=${id}&t=${tokenFor(id)}`,
+        tags: 'l:english, a:test, a:extra, f:second, m:first, unknown:name',
+        tags_zh: 'l:英语, a:测试, a:extra, f:second, m:first, unknown:name',
+        updated_at: '2026-06-15',
+      },
+    )
+  }
+  assert.equal(translate.mock.callCount(), 1)
+  assert.equal(translate.mock.calls[0].arguments[0].length, 6)
+  assert.equal(row(99), undefined)
+  const old = row(3)
+  assert.equal(old.rating, 0)
+  assert.equal(old.uploader, 'Old')
+  assert.equal(old.published_time, '2026-02-04 12:54')
+  assert.equal(old.preview_url, 'https://ehgt.org/old.webp')
+  assert.equal(old.tags, 'a:old')
+  assert.equal(old.tags_zh, 'a:旧')
+})
+
+test('明确标记 expunged 时可补缺但不能覆盖真实历史资料，复查日期仍严格早于一个月前', async t => {
+  const { db, env, requests, row } = setupApi(t, 1, () =>
+    Response.json({
+      gmetadata: [metadata(1, { expunged: true, tags: ['artist:new'], rating: 5, thumb: 'https://ehgt.org/new.webp' })],
+    }),
+  )
+  db.exec(
+    "UPDATE galleries SET gallery_length=18, rating=0, tags='a:old',tags_zh='a:旧', preview_url='https://ehgt.org/original.webp',updated_at='2026-04-01'",
+  )
+  await handleUpdateGallery(env)
+  assert.equal(row(1).rating, 0)
+  assert.equal(row(1).gallery_length, 18)
+  assert.equal(row(1).tags, 'a:old')
+  assert.equal(row(1).tags_zh, 'a:旧')
+  assert.equal(row(1).preview_url, 'https://ehgt.org/original.webp')
+  t.mock.timers.setTime(Date.UTC(2026, 6, 15))
+  await handleUpdateGallery(env)
+  assert.equal(requests.length, 1)
+  t.mock.timers.setTime(Date.UTC(2026, 6, 16))
+  await handleUpdateGallery(env)
+  assert.equal(requests.length, 2)
+})
+
+test('首次获取空结果与复查无资料都写日期，榜单仍写入名次但不再覆盖资料', async t => {
+  const { db, env, row, requests } = setupApi(t, 2, () => Response.json({ gmetadata: [] }))
+  db.exec("UPDATE galleries SET updated_at='2026-02-01',gallery_name='Old', tags='a:old' WHERE gallery_id=2")
+  await handleUpdateGallery(env)
+  const html =
+    '<table><tr></tr><tr></tr>'
+    + [1, 2]
+      .map(
+        gid => `<tr>
+  <td><p>#${gid}</p><p>5</p></td><td></td>
+  <td><img alt="New"><div><div></div><div><div></div><div>
+    <div></div><div onclick="popup('gid=${gid}')"></div>
+  </div></div></div></td>
+  <td><a href="${urlFor(gid)}/"></a><div></div><div><div title="artist:new">new</div></div></td><td></td></tr>`,
+      )
+      .join('')
+    + '</table>'
+  const toplistEnv = { ...env, FETCH_DO: { ...env.FETCH_DO, get: () => ({ fetch: () => new Response(html) }) } }
+  await crawlToplistPage(toplistEnv, 'day', 'https://e-hentai.org/toplist.php')
+  assert.equal(row(1).gallery_name, null)
+  assert.equal(row(1).tags, null)
+  assert.equal(row(1).updated_at, '2026-06-15')
+  assert.equal(row(2).gallery_name, 'Old')
+  assert.equal(row(2).tags, 'a:old')
+  assert.equal(row(2).updated_at, '2026-06-15')
+  assert.equal(db.prepare('SELECT count(*) AS n FROM toplist_items_2026').get().n, 2)
+  await handleUpdateGallery(env)
+  assert.equal(requests.length, 1)
+})
+
+test('KV 或单条 D1 写入异常时保留原日期，其他画廊仍能成功', async t => {
+  const { db, env, row } = setupApi(t, 3, () =>
+    Response.json({ gmetadata: [metadata(1, { tags: ['artist:test'] }), metadata(2), metadata(3)] }),
+  )
+  env.KV.get = async () => {
+    throw new Error('KV unavailable')
+  }
+  db.exec(`CREATE TRIGGER fail_write BEFORE UPDATE ON galleries
+    WHEN OLD.gallery_id=2 BEGIN SELECT RAISE(ABORT,'write failed'); END;`)
+  await handleUpdateGallery(env)
+  assert.equal(row(1).updated_at, null)
+  assert.equal(row(2).updated_at, null)
+  assert.equal(row(1).gallery_length, null)
+  assert.equal(row(2).gallery_length, null)
+  assert.equal(row(3).gallery_length, 38)
+})
+
+test('超时、HTTP 503、无效 JSON、顶层错误不改日期，下一轮仍有资格入选', async t => {
+  let recovered = false
+  const { env, db, row, requests } = setupApi(t, 100, pairs => {
+    if (recovered) return responseFor(pairs)
+    switch (pairs[0][0]) {
+      case 1:
+        throw new DOMException('Timed out', 'TimeoutError')
+      case 26:
+        return new Response('', { status: 503 })
+      case 51:
+        return new Response('<!DOCTYPE html>')
+      default:
+        return Response.json({ error: 'bad request', gmetadata: [metadata(76)] })
+    }
+  })
+  db.exec("UPDATE galleries SET updated_at='2026-04-10',tags='a:old' WHERE gallery_id=100")
+  await handleUpdateGallery(env)
+  assert.equal(requests.length, 4)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM galleries WHERE updated_at IS NULL').get().n, 99)
+  assert.equal(row(100).updated_at, '2026-04-10')
+  assert.equal(row(100).tags, 'a:old')
+  t.mock.timers.setTime(Date.now() + HOUR * 1000)
+  recovered = true
+  await handleUpdateGallery(env)
+  assert.equal(requests.length, 8)
+  assert.equal(db.prepare("SELECT count(*) AS n FROM galleries WHERE updated_at='2026-06-15'").get().n, 100)
+})
+
+test('API 端点 404 不能当成单个画廊已下架', async t => {
+  const { env, row } = setupApi(t, 1, () => new Response('', { status: 404 }))
+  await handleUpdateGallery(env)
+  assert.equal(row(1).updated_at, null)
+})
+
+test('限流停止本轮，已完成的组保留日期，当前组和未发出组等下一轮调度', async t => {
+  let blocked = true
+  const { env, row, requests } = setupApi(t, 60, pairs =>
+    pairs[0][0] === 26 && blocked ? new Response('', { status: 429 }) : responseFor(pairs),
+  )
+  await handleUpdateGallery(env)
+  assert.equal(requests.length, 2)
+  assert.equal(row(25).updated_at, '2026-06-15')
+  assert.equal(row(26).updated_at, null)
+  assert.equal(row(51).updated_at, null)
+  blocked = false
+  t.mock.timers.setTime(Date.now() + HOUR * 1000)
+  await handleUpdateGallery(env)
+  assert.equal(requests.length, 4)
+  assert.equal(requests[2].body.gidlist[0][0], 26)
+  assert.equal(row(60).updated_at, '2026-06-15')
+})
+
+for (const [scenario, reply] of [
+  ['HTTP 200 顶层限流错误', () => Response.json({ error: 'Rate limit exceeded' })],
+  ['临时封禁', () => new Response('This IP address has been temporarily banned')],
+  ['HTTP 403', () => new Response('', { status: 403 })],
+  ['HTTP 451 + GB', () => new Response('', { status: 451 })],
+]) {
+  test(scenario + ' 停止后续请求且不改检查日期', async t => {
+    const { env, requests, row, warn } = setupApi(t, 30, (_, target) =>
+      target === 'https://cloudflare.com/cdn-cgi/trace' ? new Response('loc=GB') : reply(),
+    )
+    await handleUpdateGallery(env)
+    assert.equal(row(1).updated_at, null)
+    assert.equal(row(30).updated_at, null)
+    assert.equal(requests.length, scenario.includes('451') ? 2 : 1)
+    if (scenario.includes('451')) assert.ok(warn.mock.calls.some(c => c.arguments[0].includes('GB')))
+  })
+}
