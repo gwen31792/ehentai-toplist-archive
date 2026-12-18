@@ -32,7 +32,6 @@ export interface GalleryRequest {
 export interface GalleryUpdate {
   gid: number
   details: GalleryDetails
-  expunged: boolean
 }
 
 // API 没有网页的标签强度，保留所有标签。按网页的命名空间顺序排列，同组内保持 API 顺序。
@@ -84,7 +83,7 @@ function matchGalleryUpdates(requests: GalleryRequest[], items: unknown[]): Gall
 
     // 种子页地址由请求参数生成，不能单凭这个地址判定 API 返回了有效资料。
     if (!Object.entries(details.data).some(([field, value]) => field !== 'torrentsUrl' && value !== null)) continue
-    updates.push({ gid, details: details.data, expunged: row.expunged === true })
+    updates.push({ gid, details: details.data })
   }
   return updates
 }

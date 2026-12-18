@@ -167,7 +167,7 @@ test('原站不可见的旧占位记录仍用可用元数据回填，标题、�
           gmetadata: [
             metadata(2, { ...sample, expunged: true }),
             metadata(1, sample),
-            metadata(3, { rating: '0', tags: [], uploader: '(Disowned)', thumb: 'unavailable' }),
+            metadata(3, { expunged: true, rating: '0', tags: [], uploader: '(Disowned)', thumb: 'unavailable' }),
           ],
         }),
         { headers: { 'Content-Type': 'text/html' } },
@@ -218,21 +218,50 @@ test('原站不可见的旧占位记录仍用可用元数据回填，标题、�
   assert.equal(old.tags_zh, 'a:旧')
 })
 
-test('明确标记 expunged 时可补缺但不能覆盖真实历史资料，复查日期仍严格早于一个月前', async t => {
-  const { db, env, requests, row } = setupApi(t, 1, () =>
+test('expunged 为真、为假或未提供时都用有效详情覆盖旧值，原文和译文一起更新', async t => {
+  const sample = {
+    category: 'Manga',
+    posted: '1797431077',
+    uploader: 'New',
+    filecount: '66',
+    rating: '0',
+    tags: ['artist:new'],
+    thumb: 'https://ehgt.org/new.webp',
+  }
+  const { db, env, row } = setupApi(t, 3, () =>
     Response.json({
-      gmetadata: [metadata(1, { expunged: true, tags: ['artist:new'], rating: 5, thumb: 'https://ehgt.org/new.webp' })],
+      gmetadata: [
+        metadata(1, { ...sample, expunged: true }),
+        metadata(2, { ...sample, expunged: false }),
+        metadata(3, sample),
+      ],
     }),
   )
-  db.exec(
-    "UPDATE galleries SET gallery_length=18, rating=0, tags='a:old',tags_zh='a:旧', preview_url='https://ehgt.org/original.webp',updated_at='2026-04-01'",
-  )
+  // 复现已有原文和日期，却缺少译文和时分的历史记录。
+  db.exec(`UPDATE galleries SET gallery_type='Misc', published_time='2026-12-16', uploader='Old',
+    gallery_length=18, rating=4, tags='a:old', tags_zh='a:旧', preview_url='https://ehgt.org/old.webp',
+    torrents_url='https://e-hentai.org/gallerytorrents.php?gid=' || gallery_id || '&t=old', updated_at='2026-04-01';
+    UPDATE galleries SET tags_zh=NULL WHERE gallery_id=1`)
+  env.KV.get = async () => new Map([['a:new', '新']])
   await handleUpdateGallery(env)
-  assert.equal(row(1).rating, 0)
-  assert.equal(row(1).gallery_length, 18)
-  assert.equal(row(1).tags, 'a:old')
-  assert.equal(row(1).tags_zh, 'a:旧')
-  assert.equal(row(1).preview_url, 'https://ehgt.org/original.webp')
+  for (const id of [1, 2, 3]) {
+    const updated = row(id)
+    assert.equal(updated.gallery_type, 'Manga')
+    assert.equal(updated.published_time, '2026-12-16 14:24')
+    assert.equal(updated.uploader, 'New')
+    assert.equal(updated.gallery_length, 66)
+    assert.equal(updated.rating, 0)
+    assert.equal(updated.tags, 'a:new')
+    assert.equal(updated.tags_zh, 'a:新')
+    assert.equal(updated.preview_url, 'https://ehgt.org/new.webp')
+    assert.equal(updated.torrents_url, `https://e-hentai.org/gallerytorrents.php?gid=${id}&t=${tokenFor(id)}`)
+    assert.equal(updated.updated_at, '2026-06-15')
+  }
+})
+
+test('详情复查日期仍须严格早于一个月前', async t => {
+  const { env, requests } = setupApi(t, 1)
+  await handleUpdateGallery(env)
   t.mock.timers.setTime(Date.UTC(2026, 6, 15))
   await handleUpdateGallery(env)
   assert.equal(requests.length, 1)

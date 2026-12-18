@@ -93,7 +93,6 @@ const metadataText = z
 export const gdataItemSchema = gdataIdSchema.extend({
   token: z.string().regex(/^[a-zA-Z0-9]+$/),
   error: z.never().optional(),
-  expunged: z.boolean().optional(),
   category: metadataText,
   uploader: metadataText,
   // 9999-12-31 23:59:59 UTC，确保后续 ISO 转换始终使用四位年份且不会抛错。

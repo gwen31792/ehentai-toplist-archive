@@ -1,5 +1,5 @@
 import { galleriesTable as galleries } from '@ehentai-toplist-archive/db'
-import { and, asc, count, eq, gt, inArray, isNull, lt, lte, or, sql, type SQLWrapper } from 'drizzle-orm'
+import { and, asc, count, eq, gt, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm'
 
 import { fetchGalleryUpdates, GDATA_BATCH_SIZE, type GalleryRequest, type GalleryUpdate } from './gallery-api'
 import { GALLERY_URL_PREFIX } from './schemas'
@@ -56,40 +56,20 @@ async function markChecked(db: Db, group: GalleryRequest[], updates: GalleryUpda
   }
 }
 
-// 有效元数据可以补齐旧占位记录。明确标记为 expunged 时只补空缺，保护已有的历史资料。
-function galleryStatement(
-  db: Db,
-  { gid, details, expunged }: GalleryUpdate,
-  translations: ReadonlyMap<string, string>,
-) {
-  const tagsZh = translateTagsWithMap(details.tags, translations)
-  // 原文和译文是否能同时替换，由旧的原文标签决定。
-  const textValue = (column: SQLWrapper, value: string | null, source = column) => {
-    if (!value) return undefined
-    if (!expunged) return value
-    return sql`CASE WHEN ${source} IS NULL OR ${source} IN ('', 'unavailable') THEN ${value} ELSE ${column} END`
-  }
-
+// 下架画廊也能返回有效详情。缺失字段用 undefined 跳过更新，保留已有资料和有效的零分。
+function galleryStatement(db: Db, { gid, details }: GalleryUpdate, translations: ReadonlyMap<string, string>) {
   return db
     .update(galleries)
     .set({
-      tags: textValue(galleries.tags, details.tags),
-      tags_zh: textValue(galleries.tags_zh, tagsZh, galleries.tags),
-      gallery_type: textValue(galleries.gallery_type, details.galleryType),
-      published_time: expunged
-        ? textValue(galleries.published_time, details.publishedTime)
-        : publishedTimeForUpdate(details.publishedTime),
-      uploader: textValue(galleries.uploader, details.uploader),
-      gallery_length:
-        expunged && details.galleryLength !== null
-          ? sql`CASE WHEN ${galleries.gallery_length} > 0 THEN ${galleries.gallery_length} ELSE ${details.galleryLength} END`
-          : (details.galleryLength ?? undefined),
-      rating:
-        expunged && details.rating !== null
-          ? sql`coalesce(${galleries.rating}, ${details.rating})`
-          : (details.rating ?? undefined),
-      torrents_url: textValue(galleries.torrents_url, details.torrentsUrl),
-      preview_url: textValue(galleries.preview_url, details.previewUrl),
+      tags: details.tags ?? undefined,
+      tags_zh: translateTagsWithMap(details.tags, translations) ?? undefined,
+      gallery_type: details.galleryType ?? undefined,
+      published_time: publishedTimeForUpdate(details.publishedTime),
+      uploader: details.uploader ?? undefined,
+      gallery_length: details.galleryLength ?? undefined,
+      rating: details.rating ?? undefined,
+      torrents_url: details.torrentsUrl ?? undefined,
+      preview_url: details.previewUrl ?? undefined,
       updated_at: new Date().toISOString().slice(0, 10),
     })
     .where(eq(galleries.gallery_id, gid))
