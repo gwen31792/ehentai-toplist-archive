@@ -218,6 +218,35 @@ test('原站不可见的旧占位记录仍用可用元数据回填，标题、�
   assert.equal(old.tags_zh, 'a:旧')
 })
 
+test('无命名空间的标签按 temp 缩写并查询译文，其他详情照常写入', async t => {
+  const { env, row } = setupApi(t, 1, () =>
+    Response.json({
+      gmetadata: [metadata(1, { rating: '4.51', tags: ['  new group  ', 'artist:test', 'temp:existing', 'sample'] })],
+    }),
+  )
+  const translate = t.mock.method(env.KV, 'get', async () => new Map([['t:new group', '新社团']]))
+  await handleUpdateGallery(env)
+
+  const updated = row(1)
+  assert.equal(updated.tags, 'a:test, t:new group, t:existing, t:sample')
+  assert.equal(updated.tags_zh, 'a:test, t:新社团, t:existing, t:sample')
+  assert.deepEqual(translate.mock.calls[0].arguments[0], ['a:test', 't:new group', 't:existing', 't:sample'])
+  assert.equal(updated.rating, 4.51)
+  assert.equal(updated.gallery_length, 38)
+})
+
+test('空标签和格式错误的命名空间仍然不能作为临时标签入库', async t => {
+  const tags = ['   ', ':name', 'artist:']
+  const { env, row } = setupApi(t, tags.length, () =>
+    Response.json({ gmetadata: tags.map((tag, i) => metadata(i + 1, { tags: [tag] })) }),
+  )
+  await handleUpdateGallery(env)
+  for (let id = 1; id <= tags.length; id++) {
+    assert.equal(row(id).updated_at, '2026-06-15')
+    assert.equal(row(id).gallery_length, null)
+  }
+})
+
 test('expunged 为真、为假或未提供时都用有效详情覆盖旧值，原文和译文一起更新', async t => {
   const sample = {
     category: 'Manga',

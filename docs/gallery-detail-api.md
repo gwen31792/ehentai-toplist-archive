@@ -90,6 +90,7 @@
 - 有效详情只写实际取得的字段和当天 UTC 日期 `updated_at`。保留原 `gallery_id`、标题、详情链接和积分。即使 `current_gid` 不同，也不把历史记录改指向新版本。
 - 复用 [publishedTimeForUpdate](../apps/crawler/src/utils.ts)，缺失值不覆盖旧值，只有日期时保留同一天已知的时分。缺图或 `unavailable` 不覆盖旧地址，尺寸继续交给[预览图任务](../apps/crawler/src/preview-assets.ts)。
 - 标签沿用 `NAMESPACE_ABBREVIATIONS`，如 `artist:test` 转为 `a:test`。实测可按 `language → parody → character → group → artist → cosplayer → female → male → mixed → location → other` 稳定排序，组内保持 API 顺序。未覆盖的命名空间保留原名或既有缩写，不丢标签。
+- 即使请求带有 `namespace: 1`，`gdata` 也可能返回无前缀的标签。这类标签按 `temp` 处理，例如 `new group` 和 `temp:new group` 都用 `t:new group` 查询译文并写入原文列。
 - 只对[查询翻译](../apps/crawler/src/tag-translation.ts)的键去重，每次最多查 100 个。缺译文时保留原文。无标签但有有效页数时仍可成功，保留旧 `tags` 和 `tags_zh`。若 KV 查询抛错，受影响的画廊整条不写，避免新旧译文错配。
 - 单条 `error`、缺项、重复 ID、token 不匹配均不能证明下架。保留该条资料，只更新检查日期，其他有效项照常写。单条写库失败独立处理，只有提交成功才计入完成数。
 

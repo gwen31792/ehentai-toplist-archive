@@ -112,6 +112,8 @@ export const gdataItemSchema = gdataIdSchema.extend({
       z
         .string()
         .trim()
+        // gdata 即使启用 namespace: 1 也会省略 temp 前缀，补全后沿用现有校验和缩写规则。
+        .overwrite(tag => (tag.includes(':') ? tag : `temp:${tag}`))
         .regex(/^[^:\s]+:\s*\S/),
     )
     .nullish(),
