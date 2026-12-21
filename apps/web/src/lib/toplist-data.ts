@@ -9,6 +9,7 @@ import {
 import { getCloudflareContext } from '@opennextjs/cloudflare'
 import { and, eq, getTableColumns, sql } from 'drizzle-orm'
 
+import { getLatestListDate } from '@/lib/toplist-date'
 import { isPeriodType, isValidListDate } from '@/lib/url-params'
 
 const HISTORY_CACHE_TTL_SECONDS = 6 * 60 * 60
@@ -35,7 +36,8 @@ export function resolveToplistParams({
   periodTypeParam: string | null
 }): ResolvedToplistParams {
   return {
-    selectedDateString: dateParam && isValidListDate(dateParam) ? dateParam : getUtcTodayDateString(),
+    selectedDateString:
+      dateParam && isValidListDate(dateParam) ? dateParam : getLatestListDate().toISOString().slice(0, 10),
     selectedType: isPeriodType(periodTypeParam) ? periodTypeParam : 'day',
   }
 }

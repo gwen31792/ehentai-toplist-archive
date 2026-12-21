@@ -57,8 +57,12 @@ test('页面与 API 按日期和周期复用历史榜单，6 小时有效期只�
   assert.equal(raw.mock.callCount(), 3)
 })
 
-test('UTC 当天不读写缓存，跨过午夜后同一榜单才可缓存', async t => {
+test('UTC 当天 API 拒绝查询，内部查询不读写缓存，跨过午夜后 API 复用昨天的缓存', async t => {
   const { raw, match, put, writes } = setup(t)
+  const request = new Request('https://example.org/api/data?list_date=2026-06-15&period_type=day')
+  assert.equal((await GET(request)).status, 400)
+  assert.equal(raw.mock.callCount(), 0)
+
   const query = () => queryToplistItems('2026-06-15', 'day')
   await query()
   await query()
@@ -69,7 +73,7 @@ test('UTC 当天不读写缓存，跨过午夜后同一榜单才可缓存', asyn
   t.mock.timers.tick(30 * 60 * 1000)
   await query()
   await Promise.all(writes)
-  await query()
+  assert.equal((await GET(request)).status, 200)
   assert.equal(raw.mock.callCount(), 3)
   assert.equal(put.mock.callCount(), 1)
 })

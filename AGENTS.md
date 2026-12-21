@@ -85,9 +85,9 @@ Web 和 Crawler 从 `@ehentai-toplist-archive/db` 导入数据库表、类型和
 
 ### Web 页面和 API 参数校验
 
-日期和周期规则简单，页面与 API 共用 `apps/web/src/lib/url-params.ts` 中的 `isValidListDate` 和 `isPeriodType`，不引入 Zod。日期必须是 `YYYY-MM-DD` 格式的真实日期，范围从 2023-11-15 到 UTC 当天，含首尾两天。
+日期和周期规则简单，页面与 API 共用 `apps/web/src/lib/url-params.ts` 中的 `isValidListDate` 和 `isPeriodType`，不引入 Zod。日期必须是 `YYYY-MM-DD` 格式的真实日期。页面、日历和 API 共用 `apps/web/src/lib/toplist-date.ts` 的归档范围，从 2023-11-15 到 UTC 昨天，含首尾两天。
 
-- 页面只回退缺失或无效的字段。`date` 默认取 UTC 当天，`period_type` 默认取 `day`。
+- 页面只回退缺失或无效的字段。`date` 默认取 UTC 昨天，`period_type` 默认取 `day`。四个周期均按归档日期开放，空榜不自动回退，不展示采集进度。
 - `GET /api/data` 要求 `list_date` 和 `period_type` 均有效。缺参或参数无效时返回 400，不查询 D1。参数有效但榜单为空时返回 200 和 `[]`。
 
 ### Crawler：Zod 适合解析外部数据
@@ -113,14 +113,14 @@ Crawler 使用 Zod 解析 Cheerio 提取的 HTML 数据，因为：
 ### API
 - 首页服务端页面和 API 共用 `apps/web/src/lib/toplist-data.ts` 的 `queryToplistItems`，客户端组件不直接访问数据库
 - API: `GET /api/data?list_date=YYYY-MM-DD&period_type=day|month|year|all`
-- 日期和周期切换走 Next.js 路由导航，`experimental.staleTimes.dynamic` 允许客户端在 5 分钟内复用动态页面，包含当天和空榜页面
+- 日期和周期切换走 Next.js 路由导航，`experimental.staleTimes.dynamic` 允许客户端在 5 分钟内复用动态页面，包含空榜页面
 - Cloudflare Cache API 按日期和周期缓存非空历史榜单 6 小时。UTC 当天、空结果和错误不写入服务端缓存。只缓存查询结果，避免共享带用户偏好的页面
 
 ### URL 参数
 - 路由: `/[locale]?date=YYYY-MM-DD&period_type=day|month|year|all`
 - `useSearchParams` 必须包裹在 Suspense 边界中（Next.js 15）
-- 默认值：`date` = 今天（UTC），`period_type` = `'day'`
-- 日期范围：2023-11-15 至今天
+- 默认值：`date` = UTC 昨天，`period_type` = `'day'`
+- 日期范围：2023-11-15 至 UTC 昨天，详见[历史榜单访问规则](docs/toplist-history-only.md)
 
 ### i18n
 - 翻译文件：`apps/web/messages/{en,zh}.json`

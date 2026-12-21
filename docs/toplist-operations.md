@@ -25,8 +25,9 @@ node packages/db/sql/migrate-toplist.mjs /path/to/copy.sqlite --drop-legacy
 1. 核实 D1 实例、容量、恢复点和实际分区清单。创建以 UTC 日期为唯一主键的[每日调度表](../packages/db/sql/create-toplist-crawl-runs.sql)。用 `PRAGMA table_info` 检查已有表，仅在缺列时执行 `ALTER TABLE toplist_crawl_runs ADD COLUMN claim_id TEXT` 和[画廊创建日期迁移](../packages/db/sql/add-gallery-created-at.sql)。逐年按[增量 SQL](../packages/db/sql/migrate-toplist-items.sql)分段执行，先查列再补 `points`。历史创建日期和积分保持 `NULL`。跨年前用[模板](../packages/db/sql/create-toplist-table.sql)建好 2027 表，代码已支持 2023–2027。
 2. 逐年建非唯一索引 `list_date_period_rank_idx_YYYY`。用 `PRAGMA index_info` 核对顺序为 `list_date, period_type, rank`，确认计划按前两列查找且没有临时排序，核对迁移前后结果，再单独移除 `list_date_idx_YYYY` 并复查。保留复合主键和自动索引。建索引会产生写入和临时空间开销。
 3. 创建 `ehentai-toplist-archive-toplist`，核对同一 Worker 的 `TOPLIST_QUEUE` 生产者与消费者指向它。消费者每批 1 条、并发 1、平台最多重试 3 次。保留原队列、Cron 和 FetchProxy。预演只能检查声明和构建结果，不能证明线上队列、权限或绑定可用。
-4. 先发布 Web，确认旧榜仍可读取，历史未知分数显示为 `—`。再在下一次 UTC 01:00 前发布 Crawler，避免新旧采集同时运行。当日查询不写服务端缓存，历史非空结果使用 `toplist-items-v2` 缓存 6 小时。客户端已有路由页面可能复用 5 分钟。
-5. UTC 01:00 核对当天唯一一条调度记录和固定的四榜深度，01:05 看日榜首批 50 条，正常情况下 20:50 发起最后一页。到期前显示部分结果是预期行为。结束后分周期核对 D1、页面和 API，同一画廊跨榜可有不同积分。
+4. 先发布 Web，确认旧榜仍可读取，历史未知分数显示为 `—`。再在下一次 UTC 01:00 前发布 Crawler，避免新旧采集同时运行。含昨天在内的非空历史榜单使用 `toplist-items-v2` 缓存 6 小时。客户端已有路由页面可能复用 5 分钟。
+5. 归档日只通过 D1 和 Worker 日志验收采集。UTC 01:00 核对当天唯一一条调度记录和固定的四榜深度，01:05 看日榜首批 50 条，正常情况下 20:50 发起最后一页。即使已经抓完，[当天的榜单仍未开放](toplist-history-only.md)。日历不可选当天，直接访问当天链接应显示 UTC 昨天的同周期榜单，API 查询当天应返回 400。
+6. 下一个 UTC 零点（北京时间 08:00）后刷新首页，确认默认显示刚开放的日榜。用同一归档日期分周期核对页面、API 与 D1，同一画廊跨榜可有不同积分。缺页时保留实际名次，空榜时页面显示暂无存档，API 返回 200 和 `[]`。
 
 旧的逐页进度表仅用于上一版本地预演。如果本地副本已有该表，迁移会保留它，运行时不再读写。请在新归档日启用每日调度，避免中途切换。旧队列的 `crawl-toplists` 字符串仍可按原日期启动。独立队列只接受带投递标识的 v2 消息。
 

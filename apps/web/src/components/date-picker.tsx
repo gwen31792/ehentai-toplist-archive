@@ -10,6 +10,7 @@ import { useLocale } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Calendar } from '@/components/ui/calendar'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { FIRST_LIST_DATE, getLatestListDate } from '@/lib/toplist-date'
 
 const localeMap = {
   en: enUS,
@@ -24,34 +25,17 @@ interface DatePickerProps {
   disabled?: boolean
 }
 
-function getUtcTodayString() {
-  const now = new Date()
-  const year = now.getUTCFullYear()
-  const month = String(now.getUTCMonth() + 1).padStart(2, '0')
-  const day = String(now.getUTCDate()).padStart(2, '0')
-
-  return `${year}-${month}-${day}`
-}
-
-function toCalendarDate(dateString: string): Date {
-  const [year, month, day] = dateString.split('-').map(Number)
-  return new Date(year, month - 1, day)
-}
-
-function toDateString(date: Date): string {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-
-  return `${year}-${month}-${day}`
+// 日历读取本地年月日，直接传入 UTC 零点会让西半球用户看到前一天。
+function toCalendarDate(utcDate: Date): Date {
+  return new Date(utcDate.getUTCFullYear(), utcDate.getUTCMonth(), utcDate.getUTCDate())
 }
 
 export function DatePicker({ dateString, onDateChange, disabled = false }: DatePickerProps) {
   const locale = useLocale() as DatePickerLocale
   const [open, setOpen] = useState(false)
-  const today = toCalendarDate(getUtcTodayString())
-  const selectedDate = toCalendarDate(dateString)
-  // 设置初始月份为当前日期或选中日期
+  const firstDate = toCalendarDate(FIRST_LIST_DATE)
+  const [lastDate, setLastDate] = useState(() => toCalendarDate(getLatestListDate()))
+  const selectedDate = toCalendarDate(new Date(dateString))
   const [month, setMonth] = useState<Date>(() => selectedDate)
   const datePickerLocale = localeMap[locale] ?? localeMap.en
   const formattedDate = format(selectedDate, 'PPP', { locale: datePickerLocale })
@@ -62,6 +46,8 @@ export function DatePicker({ dateString, onDateChange, disabled = false }: DateP
       return
     }
 
+    // 标签页可能一直开到第二天，重新打开日历时刷新可选上限。
+    setLastDate(toCalendarDate(getLatestListDate()))
     setMonth(selectedDate)
     setOpen(true)
   }
@@ -85,17 +71,17 @@ export function DatePicker({ dateString, onDateChange, disabled = false }: DateP
           captionLayout="dropdown"
           required={true} // 防止取消点击传输 undefined 日期
           onSelect={newDate => {
-            if (!disabled && newDate && newDate <= today) {
+            if (!disabled && newDate && newDate >= firstDate && newDate <= lastDate) {
               setMonth(newDate) // 同步更新月份显示
               setOpen(false)
-              onDateChange(toDateString(newDate))
+              onDateChange(format(newDate, 'yyyy-MM-dd'))
             }
           }}
           month={month}
           onMonthChange={setMonth}
-          startMonth={new Date(2023, 10, 15)} // 2023-11-15
-          endMonth={today}
-          disabled={[{ after: today }, { before: new Date(2023, 10, 15) }]}
+          startMonth={firstDate}
+          endMonth={lastDate}
+          disabled={[{ after: lastDate }, { before: firstDate }]}
           locale={datePickerLocale}
           fixedWeeks
         />

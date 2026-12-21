@@ -89,6 +89,12 @@ function setup(t) {
 
 test('页面与 API 四榜各 1,000 行，联合索引按榜单顺序读取，移除旧索引不改变查询结果', async t => {
   const { db, plans } = setup(t)
+  const request = period => GET(new Request(`https://example.org/api/data?list_date=${date}&period_type=${period}`))
+  // 即使当天四榜已经写满，也要等到下一次 UTC 零点才能公开查询。
+  for (const period of TOPLIST_PERIOD_TYPES) assert.equal((await request(period)).status, 400)
+  assert.equal(plans.length, 0)
+  t.mock.timers.tick(12 * 60 * 60 * 1000)
+
   const before = new Map()
   for (const stage of ['old', 'both', 'new']) {
     if (stage !== 'old') migrateToplist(db, stage === 'new')
@@ -106,7 +112,7 @@ test('页面与 API 四榜各 1,000 行，联合索引按榜单顺序读取，�
       assert.equal(missing.preview_url, null)
       assert.equal(items[0].tags, null)
       assert.equal(items[1].gallery_type, null)
-      const response = await GET(new Request(`https://example.org/api/data?list_date=${date}&period_type=${period}`))
+      const response = await request(period)
       assert.equal(response.status, 200)
       const body = await response.text()
       assert.deepEqual(JSON.parse(body), items)

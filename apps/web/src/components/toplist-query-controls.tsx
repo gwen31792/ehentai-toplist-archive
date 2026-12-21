@@ -42,11 +42,17 @@ export function ToplistQueryControls({
     const params = new URLSearchParams(searchParamsString)
     params.set('date', newDateString)
     params.set('period_type', newType)
+    const query = params.toString()
 
     startTransition(() => {
       setCurrentDateString(newDateString)
       setCurrentType(newType)
-      router.push(`${pathname}?${params.toString()}`, { scroll: false })
+      // URL 中原本无效的日期可能刚过 UTC 零点才开放。同址导航会复用回退后的旧榜。
+      if (query === searchParamsString) {
+        router.refresh()
+        return
+      }
+      router.push(`${pathname}?${query}`, { scroll: false })
     })
   }
 

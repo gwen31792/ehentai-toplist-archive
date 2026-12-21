@@ -3,12 +3,7 @@
 import { TOPLIST_PERIOD_TYPES, type PeriodType } from '@ehentai-toplist-archive/db'
 import { isValid, parse } from 'date-fns'
 
-const MIN_DATE = new Date(Date.UTC(2023, 10, 15)) // 2023-11-15 UTC
-
-function getUtcToday(): Date {
-  const now = new Date()
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
-}
+import { FIRST_LIST_DATE, getLatestListDate } from '@/lib/toplist-date'
 
 /**
  * 解析 URL 中的日期字符串（YYYY-MM-DD）为 UTC Date
@@ -30,8 +25,7 @@ export function parseDate(dateString: string | null): Date | null {
  */
 export function validateDateRange(date: Date | null): date is Date {
   if (!date || !isValid(date)) return false
-  const maxDate = getUtcToday()
-  return date >= MIN_DATE && date <= maxDate
+  return date >= FIRST_LIST_DATE && date <= getLatestListDate()
 }
 
 export function isValidListDate(value: string): boolean {
