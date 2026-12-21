@@ -2,12 +2,15 @@
 
 ## 高优先级
 
+- [ ] [Web 只开放 UTC 昨天及以前的榜单](toplist-history-only.md)。首页默认展示 UTC 昨天的日榜，不展示采集进度。
+- [ ] [改进 Web 榜单分页](toplist-pagination.md)。增加首页、末页、数字页码和输入跳转，显示筛选结果数并保留每页条数偏好。
 - [ ] 完成桌面网页版设计，再讨论移动端适配。
 
 ## 低优先级
 
 - [ ] 多月整合排行榜。
 - [ ] 推荐系统。
+- [ ] [清理画廊旧积分列 `galleries.points`](gallery-points-removal.md)。等线上版本和回滚版本都不再依赖该列后再处理。
 - [ ] 研究 [Cloudflare Agent Readiness](https://blog.cloudflare.com/agent-readiness/)。
 
 ## 图片加载优化（低优先级）
