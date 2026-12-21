@@ -25,10 +25,10 @@ const details = {
   previewUrl: null,
 }
 
-test('画廊 ID 和页数为正整数，排名包含 1 和 200 两个端点', () => {
-  const item = { gallery_id: 101, rank: 1, list_date: '2026-06-15', period_type: 'day' }
-  for (const rank of [1, 200]) assert.equal(parsedToplistItemSchema.parse({ ...item, rank }).rank, rank)
-  for (const rank of [0, 1.5, 201]) assert.equal(parsedToplistItemSchema.safeParse({ ...item, rank }).success, false)
+test('画廊 ID 和页数为正整数，排名包含 1 和 1,000 两个端点', () => {
+  const item = { gallery_id: 101, rank: 1, points: 0, list_date: '2026-06-15', period_type: 'day' }
+  for (const rank of [1, 200, 201, 1000]) assert.equal(parsedToplistItemSchema.parse({ ...item, rank }).rank, rank)
+  for (const rank of [0, 1.5, 1001]) assert.equal(parsedToplistItemSchema.safeParse({ ...item, rank }).success, false)
   for (const id of [-1, 0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
     const gallery_url = `https://e-hentai.org/g/${id}/abc/`
     assert.equal(parsedGallerySchema.safeParse({ ...gallery, gallery_id: id, gallery_url }).success, false)

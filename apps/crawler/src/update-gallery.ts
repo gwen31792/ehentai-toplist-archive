@@ -13,7 +13,7 @@ type Db = ReturnType<typeof getDbClient>
 // 沿用原有的月度复查条件。计数和取数都在 LIMIT 前排除不合法的画廊链接。
 async function selectCandidates(db: Db): Promise<GalleryRequest[]> {
   const oneMonthAgo = new Date()
-  oneMonthAgo.setMonth(oneMonthAgo.getMonth() - 1)
+  oneMonthAgo.setUTCMonth(oneMonthAgo.getUTCMonth() - 1)
   const thresholdDate = oneMonthAgo.toISOString().slice(0, 10)
   const prefix = sql`${GALLERY_URL_PREFIX} || ${galleries.gallery_id} || '/'`
   const tail = sql`substr(${galleries.gallery_url}, length(${prefix}) + 1)`

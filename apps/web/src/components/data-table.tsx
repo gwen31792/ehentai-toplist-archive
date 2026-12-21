@@ -12,7 +12,6 @@ import {
   getFilteredRowModel,
   createColumnHelper,
   flexRender,
-  ColumnFiltersState,
 } from '@tanstack/react-table'
 import { useLocale, useTranslations } from 'next-intl'
 
@@ -21,17 +20,11 @@ import { ImageWithSkeleton } from '@/components/image-with-skeleton'
 import { TableHeaderControls } from '@/components/table-header-controls'
 import { TablePagination } from '@/components/table-pagination'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { rewriteGalleryUrlForExhentai } from '@/lib/gallery-url'
+import { rewriteGalleryUrlForExhentai, validGalleryUrl, validPreviewUrl, validTorrentsUrl } from '@/lib/gallery-url'
 import { hydrateTableStoreOnce, useTableStore } from '@/lib/stores/table-store'
+import { buildColumnFilters, filterTags, filterType, splitTags } from '@/lib/table-filters'
 import { type TablePreferences } from '@/lib/table-preferences'
-import {
-  areAllAndOnlyCurrentItemsSelected,
-  areAllCurrentItemsSelected,
-  areAllAndOnlyCurrentTagsSelected,
-  areAllCurrentTagsSelected,
-  getSelectedCurrentItems,
-  getSelectedCurrentTags,
-} from '@/lib/table-tag-selection'
+import { areAllAndOnlyCurrentItemsSelected, getSelectedCurrentItems } from '@/lib/table-tag-selection'
 import { QueryResponseItem } from '@/lib/types'
 
 interface DataTableProps {
@@ -39,36 +32,40 @@ interface DataTableProps {
   initialPreferences: TablePreferences
 }
 
-function buildColumnFilters({
-  selectedTags,
-  extractedTags,
-  tagFilterMode,
-  selectedTypes,
-  extractedTypes,
-}: {
-  selectedTags: Set<string>
-  extractedTags: string[]
-  tagFilterMode: 'or' | 'and'
-  selectedTypes: Set<string>
-  extractedTypes: string[]
-}): ColumnFiltersState {
-  return [
-    {
-      id: 'tags',
-      value: {
-        values: Array.from(selectedTags),
-        allSelected: areAllCurrentTagsSelected(selectedTags, extractedTags),
-        mode: tagFilterMode,
-      },
-    },
-    {
-      id: 'gallery_type',
-      value: {
-        values: Array.from(selectedTypes),
-        allSelected: areAllCurrentItemsSelected(selectedTypes, extractedTypes),
-      },
-    },
-  ]
+// 全选、主动清空和跨榜保留的选择必须区分。只为弹窗展开全选集合，默认不启用列过滤。
+function useSelection(
+  items: string[],
+  preserve: boolean,
+  intent: string[] | null,
+  save: (values: string[] | null) => void,
+  setPreserve: (value: boolean) => void,
+) {
+  const [local, setLocal] = useState<{ items: string[]; values: Set<string> } | null>(null)
+  // 数据集改变时旧选择立即失效，避免短暂按上一份榜单过滤。
+  const filter = useMemo(() => {
+    if (preserve) return intent === null ? null : new Set(intent)
+    return local?.items === items ? local.values : null
+  }, [items, preserve, intent, local])
+  const selected = useMemo(() => filter ?? new Set(items), [filter, items])
+
+  function change(values: Set<string> | null) {
+    const next = values && areAllAndOnlyCurrentItemsSelected(values, items) ? null : values
+    if (preserve) save(next ? Array.from(next) : null)
+    else setLocal(next ? { items, values: next } : null)
+  }
+
+  function toggle(enabled: boolean) {
+    if (enabled) save(filter ? Array.from(filter) : null)
+    else {
+      // 关闭保留时剔除其他榜单的候选值，仍允许用户主动清空。
+      const current = getSelectedCurrentItems(selected, items)
+      const clear = filter?.size === 0
+      const partial = current.length > 0 && current.length < items.length
+      setLocal(clear || partial ? { items, values: new Set(current) } : null)
+    }
+    setPreserve(enabled)
+  }
+  return { filter, selected, change, toggle }
 }
 
 // 隐藏图片预加载组件
@@ -103,13 +100,6 @@ function getLocalizedTags(item: QueryResponseItem, locale: string): string {
   }
 
   return item.tags?.trim() || ''
-}
-
-function splitTags(tags: string): string[] {
-  return tags
-    .split(/\s*,\s*/)
-    .map(tag => tag.trim())
-    .filter(tag => tag)
 }
 
 export function DataTable({ data, initialPreferences }: DataTableProps) {
@@ -183,75 +173,31 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
     return Array.from(typeSet).sort()
   }, [data])
 
-  const [selectedTags, setSelectedTags] = useState<Set<string>>(() => {
-    if (effectivePreserveTagSelection && tagSelectionIntent !== null && tagSelectionIntentLocale === locale) {
-      return new Set(tagSelectionIntent)
-    }
-
-    return new Set(extractedTags)
-  })
-  const [selectedTypes, setSelectedTypes] = useState<Set<string>>(() => {
-    if (effectivePreserveTypeSelection && typeSelectionIntent !== null) {
-      return new Set(typeSelectionIntent)
-    }
-
-    return new Set(extractedTypes)
-  })
-  const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>(() =>
-    buildColumnFilters({
-      selectedTags,
-      extractedTags,
-      tagFilterMode: effectiveTagFilterMode,
-      selectedTypes,
-      extractedTypes,
-    }),
+  // 标签选择只在同一语言内复用，类型选择与语言无关。
+  useEffect(() => {
+    if (tagSelectionIntent !== null && tagSelectionIntentLocale !== locale) setTagSelectionIntent(null)
+  }, [locale, tagSelectionIntent, tagSelectionIntentLocale, setTagSelectionIntent])
+  const tags = useSelection(
+    extractedTags,
+    effectivePreserveTagSelection,
+    tagSelectionIntentLocale === locale ? tagSelectionIntent : null,
+    values => setTagSelectionIntent(values, locale),
+    setPreserveTagSelection,
+  )
+  const types = useSelection(
+    extractedTypes,
+    effectivePreserveTypeSelection,
+    typeSelectionIntent,
+    setTypeSelectionIntent,
+    setPreserveTypeSelection,
+  )
+  const selectedTags = tags.selected
+  const allCurrentTagsSelected = tags.filter === null
+  const columnFilters = useMemo(
+    () => buildColumnFilters(tags.filter, types.filter, effectiveTagFilterMode),
+    [tags.filter, types.filter, effectiveTagFilterMode],
   )
 
-  // 数据集或语言变化时，仅恢复同语言的显式标签意图，否则用当前语言标签重建选择。
-  useEffect(() => {
-    if (!effectivePreserveTagSelection || tagSelectionIntent === null) {
-      setSelectedTags(new Set(extractedTags))
-      return
-    }
-
-    if (tagSelectionIntentLocale !== locale) {
-      setTagSelectionIntent(null)
-      setSelectedTags(new Set(extractedTags))
-      return
-    }
-
-    setSelectedTags(new Set(tagSelectionIntent))
-  }, [
-    effectivePreserveTagSelection,
-    extractedTags,
-    locale,
-    setTagSelectionIntent,
-    tagSelectionIntent,
-    tagSelectionIntentLocale,
-  ])
-
-  // 数据集变化时，类型筛选按独立 intent 恢复；未开启保留时仍回到当前榜单全选。
-  useEffect(() => {
-    if (!effectivePreserveTypeSelection || typeSelectionIntent === null) {
-      setSelectedTypes(new Set(extractedTypes))
-      return
-    }
-
-    setSelectedTypes(new Set(typeSelectionIntent))
-  }, [effectivePreserveTypeSelection, extractedTypes, typeSelectionIntent])
-
-  // 更新列过滤器（加入模式与全选状态，切换 OR/AND/全选都会触发重算）
-  useEffect(() => {
-    setColumnFilters(
-      buildColumnFilters({
-        selectedTags,
-        extractedTags,
-        tagFilterMode: effectiveTagFilterMode,
-        selectedTypes,
-        extractedTypes,
-      }),
-    )
-  }, [selectedTags, extractedTags, effectiveTagFilterMode, selectedTypes, extractedTypes])
   // 数据变化时重置页码，避免跨数据集残留页码
   useEffect(() => {
     setPageIndex(0)
@@ -260,64 +206,6 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
   const CellWrapper = ({ children }: { children: React.ReactNode }) => (
     <div className="text-sm break-all whitespace-normal">{children}</div>
   )
-
-  const handleSelectedTagsChange = (tags: Set<string>) => {
-    setSelectedTags(tags)
-
-    if (!effectivePreserveTagSelection) {
-      return
-    }
-
-    const isPlainCurrentAllSelected = areAllAndOnlyCurrentTagsSelected(tags, extractedTags)
-    setTagSelectionIntent(isPlainCurrentAllSelected ? null : Array.from(tags), locale)
-  }
-
-  const handlePreserveTagSelectionChange = (preserve: boolean) => {
-    setPreserveTagSelection(preserve)
-
-    if (!preserve) {
-      const currentSelectedTags = getSelectedCurrentTags(selectedTags, extractedTags)
-      const hasMissingSelectedTags = currentSelectedTags.length !== selectedTags.size
-      setTagSelectionIntent(null)
-      if (hasMissingSelectedTags) {
-        setSelectedTags(new Set(currentSelectedTags.length > 0 ? currentSelectedTags : extractedTags))
-      }
-      return
-    }
-
-    const isPlainCurrentAllSelected = areAllAndOnlyCurrentTagsSelected(selectedTags, extractedTags)
-    setTagSelectionIntent(isPlainCurrentAllSelected ? null : Array.from(selectedTags), locale)
-  }
-
-  const handleSelectedTypesChange = (types: Set<string>) => {
-    setSelectedTypes(types)
-
-    if (!effectivePreserveTypeSelection) {
-      return
-    }
-
-    const isPlainCurrentAllSelected = areAllAndOnlyCurrentItemsSelected(types, extractedTypes)
-    setTypeSelectionIntent(isPlainCurrentAllSelected ? null : Array.from(types))
-  }
-
-  const handlePreserveTypeSelectionChange = (preserve: boolean) => {
-    setPreserveTypeSelection(preserve)
-
-    if (!preserve) {
-      const currentSelectedTypes = getSelectedCurrentItems(selectedTypes, extractedTypes)
-      const hasMissingSelectedTypes = currentSelectedTypes.length !== selectedTypes.size
-      setTypeSelectionIntent(null)
-      if (hasMissingSelectedTypes) {
-        setSelectedTypes(new Set(currentSelectedTypes.length > 0 ? currentSelectedTypes : extractedTypes))
-      }
-      return
-    }
-
-    const isPlainCurrentAllSelected = areAllAndOnlyCurrentItemsSelected(selectedTypes, extractedTypes)
-    setTypeSelectionIntent(isPlainCurrentAllSelected ? null : Array.from(selectedTypes))
-  }
-
-  const allCurrentTagsSelected = areAllCurrentTagsSelected(selectedTags, extractedTags)
 
   const scrollResultsToTop = useCallback(() => {
     window.requestAnimationFrame(() => {
@@ -347,8 +235,8 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
       columnHelper.accessor('preview_url', {
         header: () => t('headers.preview_url'),
         cell: info => {
-          const url = info.getValue() as string
-          if (url === 'unavailable') {
+          const url = info.getValue()
+          if (!validPreviewUrl(url)) {
             return (
               <CellWrapper>
                 <div className="flex aspect-3/4 w-full items-center justify-center rounded bg-zinc-100 text-xs text-zinc-400 dark:bg-zinc-800">
@@ -380,13 +268,12 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
           const previewUrl = info.row.original.preview_url
           const previewWidth = info.row.original.preview_width
           const previewHeight = info.row.original.preview_height
-          const hasPreview = previewUrl && previewUrl !== 'unavailable'
-          const galleryHref = rewriteGalleryUrlForExhentai(
-            info.row.original.gallery_url as string,
-            effectiveUseExhentaiGalleryLinks,
-          )
+          const { gallery_url, gallery_id } = info.row.original
+          if (!validGalleryUrl(gallery_url, gallery_id))
+            return <CellWrapper>{info.getValue() || `ID ${gallery_id}`}</CellWrapper>
+          const galleryHref = rewriteGalleryUrlForExhentai(gallery_url, effectiveUseExhentaiGalleryLinks)
 
-          if (isPreviewColumnVisible || !hasPreview) {
+          if (isPreviewColumnVisible || !validPreviewUrl(previewUrl)) {
             return (
               <CellWrapper>
                 <Link href={galleryHref} target="_blank" rel="noopener noreferrer">
@@ -427,18 +314,7 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
         header: () => t('headers.gallery_type'),
         cell: info => <CellWrapper>{info.getValue()}</CellWrapper>,
         size: 100,
-        filterFn: (row, columnId, filterValue: { values: string[]; allSelected: boolean }) => {
-          const type = row.getValue(columnId) as string
-          if (!type) return false
-
-          const selected = new Set(filterValue.values)
-
-          // 全选：显示所有行；空选：不显示任何行
-          if (filterValue.allSelected) return true
-          if (selected.size === 0) return false
-
-          return selected.has(type.trim())
-        },
+        filterFn: filterType,
       }),
       columnHelper.accessor(row => getLocalizedTags(row, locale), {
         id: 'tags',
@@ -475,31 +351,7 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
           )
         },
         size: 300,
-        filterFn: (row, columnId, filterValue: { values: string[]; allSelected: boolean; mode: 'or' | 'and' }) => {
-          const tags = row.getValue(columnId) as string
-          if (!tags) return false
-
-          const itemTags = splitTags(tags)
-
-          const selected = new Set(filterValue.values)
-
-          // 全选：显示所有行；空选：不显示任何行
-          if (filterValue.allSelected) return true
-          if (selected.size === 0) return false
-
-          if (filterValue.mode === 'or') {
-            // 这一行的标签里，有任意一个被选中就展示这一行
-            for (const t of itemTags) {
-              if (selected.has(t)) return true
-            }
-            return false
-          }
-          // AND：这一行的标签里，全部被选中才展示这一行
-          for (const t of itemTags) {
-            if (!selected.has(t)) return false
-          }
-          return true
-        },
+        filterFn: filterTags,
       }),
       columnHelper.accessor('published_time', {
         header: () => t('headers.published_time'),
@@ -518,14 +370,14 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
       }),
       columnHelper.accessor('points', {
         header: () => t('headers.points'),
-        cell: info => <CellWrapper>{info.getValue()}</CellWrapper>,
+        cell: info => <CellWrapper>{info.getValue() ?? '—'}</CellWrapper>,
         size: 80,
       }),
       columnHelper.accessor('torrents_url', {
         header: () => t('headers.torrents_url'),
         cell: info => (
           <CellWrapper>
-            {info.getValue() ? (
+            {validTorrentsUrl(info.getValue(), info.row.original.gallery_id) ? (
               <Link
                 href={info.getValue() as string}
                 target="_blank"
@@ -569,7 +421,6 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
     },
     onColumnVisibilityChange: setColumnVisibility,
     onColumnSizingChange: setColumnSizing,
-    onColumnFiltersChange: setColumnFilters,
     columnResizeMode: 'onChange',
     state: {
       pagination: { pageIndex, pageSize: effectivePageSize },
@@ -596,14 +447,14 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
         preserveTagSelection={effectivePreserveTagSelection}
         preserveTypeSelection={effectivePreserveTypeSelection}
         useExhentaiGalleryLinks={effectiveUseExhentaiGalleryLinks}
-        onSelectedTagsChange={handleSelectedTagsChange}
+        onSelectedTagsChange={tags.change}
         onTagFilterModeChange={setTagFilterMode}
-        onPreserveTagSelectionChange={handlePreserveTagSelectionChange}
-        onPreserveTypeSelectionChange={handlePreserveTypeSelectionChange}
+        onPreserveTagSelectionChange={tags.toggle}
+        onPreserveTypeSelectionChange={types.toggle}
         onUseExhentaiGalleryLinksChange={setUseExhentaiGalleryLinks}
-        selectedTypes={selectedTypes}
+        selectedTypes={types.selected}
         extractedTypes={extractedTypes}
-        onSelectedTypesChange={handleSelectedTypesChange}
+        onSelectedTypesChange={types.change}
       />
 
       <div ref={tableViewportRef} className="w-full overflow-x-auto">

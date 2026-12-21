@@ -36,14 +36,14 @@ interface TableHeaderControlsProps<TData> {
   preserveTagSelection: boolean
   preserveTypeSelection: boolean
   useExhentaiGalleryLinks: boolean
-  onSelectedTagsChange: (tags: Set<string>) => void
+  onSelectedTagsChange: (tags: Set<string> | null) => void
   onTagFilterModeChange: (mode: TagFilterMode) => void
   onPreserveTagSelectionChange: (preserve: boolean) => void
   onPreserveTypeSelectionChange: (preserve: boolean) => void
   onUseExhentaiGalleryLinksChange: (enabled: boolean) => void
   selectedTypes: Set<string>
   extractedTypes: string[]
-  onSelectedTypesChange: (types: Set<string>) => void
+  onSelectedTypesChange: (types: Set<string> | null) => void
 }
 
 export function TableHeaderControls<TData>({
@@ -162,12 +162,7 @@ export function TableHeaderControls<TData>({
                   </span>
                 </h4>
                 <div className="flex items-center gap-2">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onSelectedTypesChange(new Set(extractedTypes))}
-                    className="h-6 text-xs"
-                  >
+                  <Button variant="ghost" size="sm" onClick={() => onSelectedTypesChange(null)} className="h-6 text-xs">
                     {t('selectAll')}
                   </Button>
                   <Button
@@ -241,12 +236,7 @@ export function TableHeaderControls<TData>({
                   </span>
                 </h4>
                 <div className="flex items-center gap-2">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onSelectedTagsChange(new Set(extractedTags))}
-                    className="h-6 text-xs"
-                  >
+                  <Button variant="ghost" size="sm" onClick={() => onSelectedTagsChange(null)} className="h-6 text-xs">
                     {t('selectAll')}
                   </Button>
                   <Button

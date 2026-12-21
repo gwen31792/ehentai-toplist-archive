@@ -17,4 +17,6 @@ export const galleriesTable = sqliteTable('galleries', {
   preview_url: text(),
   gallery_url: text(),
   updated_at: text(),
+  // 首次入库的 UTC 日期，启用记录前的历史行保持未知。
+  created_at: text(),
 })

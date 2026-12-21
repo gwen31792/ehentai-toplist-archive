@@ -19,21 +19,21 @@ pnpm --dir apps/crawler exec cf deploy --dry-run
 
 `pnpm nx test crawler` 使用 Node.js 内置的 SQLite 内存数据库和模拟网络响应，不访问远程 D1 或原站。
 
-`--mode=offline` 关闭 Vite 的远程绑定。省略后会使用原有的远程 D1。即使在本地模拟环境中，任务仍可发送外部请求。验证定时分发时应模拟 `QUEUE.send`，避免触发抓取和写入。
+`--mode=offline` 关闭 Vite 的远程绑定。省略后会使用原有的远程 D1。即使在本地模拟环境中，任务仍可发送外部请求。验证定时分发时应模拟 D1、KV、FetchProxy、`QUEUE.send` 和 `TOPLIST_QUEUE.send`，避免触发抓取和写入。
 
 [Cloudflare 配置](cloudflare.config.ts) 仅声明密钥名称。本地按需使用未纳入 Git 的 `.dev.vars` 或 `.dev.vars.<mode>`。执行 `pnpm nx cf-typegen crawler` 可单独生成类型。
 
 ## 定时任务
 
-`scheduled()` 向 `ehentai-toplist-archive` 队列投递消息，`queue()` 负责消费。修改时间时同步更新 `cloudflare.config.ts` 的 `triggers.scheduled` 和 `src/index.ts` 的 `controller.cron` 分支。
+`scheduled()` 为榜单建立当日计划并向独立队列投递首条消息。其他三个任务沿用 `ehentai-toplist-archive` 队列。修改时间时同步更新 `cloudflare.config.ts` 的 `triggers.scheduled` 和 `src/index.ts` 的 `controller.cron` 分支。
 
 | UTC cron | 消息 | 用途 |
 | --- | --- | --- |
-| `0 1 * * *` | `crawl-toplists` | 抓取日、月、年和全时期排行榜 |
+| `0 1 * * *` | `TOPLIST_QUEUE` 单页消息 | 01:05 起每 15 分钟轮流抓日、月、年、总榜，默认 20 轮 |
 | `0 13 * * 1` | `crawl-tags-translation` | 更新标签翻译 |
 | `15 * * * *` | `update-gallery` | [画廊详情抓取与回填](../../docs/gallery-detail-backfill.md) |
 | `30 */3 * * *` | `sync-preview-assets` | 补齐预览图尺寸 |
 
-消费者显式确认消息，失败时通常只记录日志。排行榜任务遇到临时封禁时会重新投递一条延迟一小时的消息。
+榜单由 Cloudflare Queues 在原消息上延迟重试。D1 的 `toplist_crawl_runs` 每个 UTC 归档日只保存一条调度记录，已有排名和积分用于核对实际缺口。旧队列中的 `crawl-toplists` 仅兼容同日启动或恢复。详见[迁移、上线和故障恢复](../../docs/toplist-operations.md)。
 
 `FETCH_DO` 继续绑定到 `FetchProxy`。原迁移 `0001_add_fetch_proxy` 使用 `new_classes` 创建命名空间，按 [Cloudflare 迁移规则](https://developers.cloudflare.com/cf/wrangler/reference/#convert-durable-object-migrations) 在 `worker.exports` 中声明 `legacy-kv`，沿用该命名空间。

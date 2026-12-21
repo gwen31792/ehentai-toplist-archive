@@ -1,4 +1,4 @@
-import { int, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { index, int, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 // =============================================================================
 // 年份常量（Drizzle-first：这里是唯一数据源）
@@ -6,9 +6,9 @@ import { int, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 /**
  * 支持的 toplist 年份列表
- * 添加新年份时：在这里添加年份，toplistItemsTables 会自动更新
+ * 添加新年份时：在这里添加年份，并同步更新 toplistItemsTables
  */
-export const SUPPORTED_TOPLIST_YEARS = [2023, 2024, 2025, 2026] as const
+export const SUPPORTED_TOPLIST_YEARS = [2023, 2024, 2025, 2026, 2027] as const
 
 export type SupportedToplistYear = (typeof SUPPORTED_TOPLIST_YEARS)[number]
 
@@ -17,18 +17,27 @@ export type SupportedToplistYear = (typeof SUPPORTED_TOPLIST_YEARS)[number]
 // =============================================================================
 
 const createToplistItemsTable = (year: number) =>
-  sqliteTable(`toplist_items_${year}`, {
-    gallery_id: int().notNull(),
-    rank: int().notNull(),
-    list_date: text().notNull(),
-    period_type: text().notNull(),
-  })
+  sqliteTable(
+    `toplist_items_${year}`,
+    {
+      gallery_id: int().notNull(),
+      rank: int().notNull(),
+      list_date: text().notNull(),
+      period_type: text().notNull(),
+      points: int(),
+    },
+    table => [
+      primaryKey({ columns: [table.gallery_id, table.rank, table.list_date, table.period_type] }),
+      index(`list_date_period_rank_idx_${year}`).on(table.list_date, table.period_type, table.rank),
+    ],
+  )
 
 const toplistItemsTables = {
   2023: createToplistItemsTable(2023),
   2024: createToplistItemsTable(2024),
   2025: createToplistItemsTable(2025),
   2026: createToplistItemsTable(2026),
+  2027: createToplistItemsTable(2027),
 } satisfies Record<SupportedToplistYear, ReturnType<typeof createToplistItemsTable>>
 
 type ToplistItemsTableMap = typeof toplistItemsTables

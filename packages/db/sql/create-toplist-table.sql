@@ -13,7 +13,9 @@ CREATE TABLE IF NOT EXISTS toplist_items_{YEAR} (
     rank INTEGER,
     list_date TEXT,
     period_type TEXT,
+    points INTEGER,
     PRIMARY KEY (gallery_id, rank, list_date, period_type)
 );
 
-CREATE INDEX list_date_idx_{YEAR} ON toplist_items_{YEAR} (list_date);
+CREATE INDEX IF NOT EXISTS list_date_period_rank_idx_{YEAR}
+ON toplist_items_{YEAR} (list_date, period_type, rank);

@@ -1,6 +1,8 @@
 import { dateStringSchema, galleryInsertSchema, periodTypeSchema } from '@ehentai-toplist-archive/db/zod'
 import { z } from 'zod'
 
+import { MAX_PAGES, PAGE_SIZE } from './toplist-plan'
+
 // =============================================================================
 // 解析结果验证 Schemas
 // =============================================================================
@@ -39,6 +41,7 @@ const galleryPreviewSchema = previewUrlSchema.or(z.literal('unavailable'))
 
 // gdata 从已入库的原站链接提取 token，路径必须对应当前画廊。
 export const parsedGallerySchema = galleryInsertSchema
+  .omit({ points: true, created_at: true })
   .extend({
     gallery_id: galleryIdSchema,
     gallery_name: z.string().trim().min(1, 'gallery_name cannot be empty'),
@@ -61,7 +64,11 @@ export const parsedGallerySchema = galleryInsertSchema
  */
 export const parsedToplistItemSchema = z.object({
   gallery_id: galleryIdSchema,
-  rank: z.int().min(1).max(200),
+  rank: z
+    .int()
+    .min(1)
+    .max(MAX_PAGES * PAGE_SIZE),
+  points: z.int().nonnegative().nullable(),
   list_date: dateStringSchema,
   period_type: periodTypeSchema,
 })
@@ -72,6 +79,7 @@ export const parsedToplistItemSchema = z.object({
 export const crawlResultSchema = z.object({
   galleries: z.array(parsedGallerySchema),
   toplistItems: z.array(parsedToplistItemSchema),
+  idConflicts: z.array(parsedToplistItemSchema.shape.rank),
 })
 
 // =============================================================================

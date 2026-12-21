@@ -10,8 +10,9 @@ export type Gallery = InferSelectModel<typeof galleriesTable>
 
 export type GalleryPreviewAsset = InferSelectModel<typeof galleryPreviewAssetsTable>
 
-export interface QueryResponseItem extends Omit<Gallery, 'updated_at' | 'rating'> {
+export interface QueryResponseItem extends Omit<Gallery, 'created_at' | 'updated_at' | 'rating' | 'points'> {
   rank: number
+  points: number | null
   preview_width: GalleryPreviewAsset['width']
   preview_height: GalleryPreviewAsset['height']
 }

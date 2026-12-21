@@ -144,8 +144,8 @@ Crawler 使用 Zod 解析 Cheerio 提取的 HTML 数据，因为：
 - `scheduled()` 按 cron 向队列投递消息，由 `queue()` 消费执行。现有任务包括 toplist 抓取、gallery 详情更新、tags 翻译抓取和预览图尺寸同步。
 - 审查详情解析、校验或 `galleries.updated_at` 的改动时，先读[画廊详情抓取与回填](docs/gallery-detail-backfill.md)。下架后要保留历史资料，避免每小时重复抓取。首次抓取失败时还要检查后续榜单能否补写。
 - 修改 `apps/crawler/cloudflare.config.ts` 的 `triggers.scheduled` 时，必须同步修改 `apps/crawler/src/index.ts` 中基于 `controller.cron` 的分发分支，否则对应任务不会入队。
-- 外部请求通过 `FetchProxy` Durable Object 代理，强制 APAC 出口
-- 遇到 451 + GB trace 时抛出 `AbortCrawlError` 停止运行
+- 外部请求通过 `FetchProxy` Durable Object 代理，位置偏好为 APAC
+- 榜单 HTTP 错误和 HTTP 200 明确拒绝页共用单页重试，耗尽后记失败并继续下一页。429 和明确临时封禁每次至少冷却一小时，遵守更长的 `Retry-After`，跳页也不跳过冷却。仅 `gdata` 详情任务在 451 + GB trace 时抛出 `AbortCrawlError` 停止本轮
 - 使用 Cheerio 解析 HTML，批量 upsert 到 D1
 
 ## 运行时约束

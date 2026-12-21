@@ -35,6 +35,7 @@ export async function getTagTranslationMap(kv: KVNamespace, tags: Iterable<strin
 export function translateTagsWithMap(
   tagsString: string | null,
   translationMap: ReadonlyMap<string, string>,
+  previous: string | null = null,
 ): string | null {
   const tags = splitTags(tagsString)
 
@@ -42,7 +43,9 @@ export function translateTagsWithMap(
     return null
   }
 
-  const translatedTags = tags.map(tag => {
+  // 调用方只传原文完全相同的旧译文。条数不符时无法按位置安全配对。
+  const saved = splitTags(previous)
+  const translatedTags = tags.map((tag, index) => {
     const translation = translationMap.get(tag)
     if (translation) {
       const colonIndex = tag.indexOf(':')
@@ -50,7 +53,7 @@ export function translateTagsWithMap(
       return namespace ? `${namespace}:${translation}` : translation
     }
 
-    return tag
+    return saved.length === tags.length ? saved[index] : tag
   })
 
   return translatedTags.join(', ')

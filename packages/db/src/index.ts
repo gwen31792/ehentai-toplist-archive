@@ -10,7 +10,9 @@ export { galleryPreviewAssetsTable } from './schema/gallery-preview-assets.js'
 
 export { galleriesTable } from './schema/galleries.js'
 
-export { getToplistItemsTableByYear } from './schema/toplist-items.js'
+export { toplistCrawlRunsTable } from './schema/toplist-crawl-runs.js'
+
+export { getToplistItemsTableByYear, SUPPORTED_TOPLIST_YEARS } from './schema/toplist-items.js'
 
 // =============================================================================
 // Types（从 Drizzle 推导）

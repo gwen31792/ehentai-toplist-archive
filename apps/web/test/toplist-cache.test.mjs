@@ -16,14 +16,19 @@ function mockGlobal(t, key, value) {
 // 用独立的缓存和 D1 计数区分真正的命中与两次查询恰好返回相同数据。
 function setup(t) {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-06-15T23:30:00Z') })
-  const raw = t.mock.fn(async () => [[42, 1, 'Gallery']])
+  const raw = t.mock.fn(async () => [[42, 1, null, 'Gallery']])
   const entries = new Map()
   const match = t.mock.fn(async key => entries.get(key)?.clone())
   const put = t.mock.fn(async (key, response) => {
     entries.set(key, response)
   })
   const writes = []
-  mockGlobal(t, 'caches', { open: async () => ({ match, put }) })
+  mockGlobal(t, 'caches', {
+    open: async name => {
+      assert.equal(name, 'toplist-items-v2')
+      return { match, put }
+    },
+  })
   mockGlobal(t, Symbol.for('__cloudflare-context__'), {
     env: { DB: { prepare: () => ({ bind: () => ({ raw }) }) } },
     ctx: { waitUntil: promise => writes.push(promise) },

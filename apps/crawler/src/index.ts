@@ -1,7 +1,17 @@
 import { CRAWL_TAGS_TRANSLATION_MESSAGE, handleTagsTranslationCrawling } from './crawl-tags-translation'
-import { CRAWL_QUEUE_MESSAGE, handleToplistCrawling } from './crawl-toplist'
 import { handleSyncPreviewAssets, SYNC_PREVIEW_ASSETS_MESSAGE } from './preview-assets'
+import {
+  BACKOFF_SECONDS,
+  LEGACY_TOPLIST_MESSAGE,
+  REQUEST_GAP_MS,
+  RETRY_PROOF_URL,
+  retryProofSchema,
+  TOPLIST_QUEUE_NAME,
+  utcDate,
+} from './toplist-plan'
+import { consumeToplistPage, startToplistPlan } from './toplist-queue'
 import { UPDATE_GALLERY_MESSAGE, handleUpdateGallery } from './update-gallery'
+import { delay } from './utils'
 
 export default {
   async fetch(): Promise<Response> {
@@ -11,8 +21,7 @@ export default {
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {
     switch (controller.cron) {
       case '0 1 * * *':
-        // 每天 1 点执行的任务
-        await env.QUEUE.send(CRAWL_QUEUE_MESSAGE)
+        await startToplistPlan(env, controller.scheduledTime)
         break
       case '0 13 * * 1':
         // 每周一 13 点执行的任务
@@ -34,15 +43,42 @@ export default {
   },
 
   async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+    // 即使消费者配置意外漂移，也不在一次调用中抓多页。
+    if (batch.queue === TOPLIST_QUEUE_NAME) {
+      const [message, ...extra] = batch.messages
+      for (const deferred of extra) deferred.retry()
+      if (!message) return
+      // 同一页使用原消息的投递次数，不在 D1 预扣重试次数。
+      console.info('Toplist delivery.', { id: message.id, delivery: message.attempts })
+      let delaySeconds: number | void
+      try {
+        delaySeconds = await consumeToplistPage(env, message.body, message.attempts)
+      } catch {
+        console.error('Toplist storage or dispatch failed.', { id: message.id, delivery: message.attempts })
+        delaySeconds = 60
+      }
+      if (delaySeconds === undefined) return message.ack()
+      if (message.attempts > BACKOFF_SECONDS.length) {
+        console.error('Toplist delivery budget exhausted. Check run and queue.', {
+          id: message.id,
+          delivery: message.attempts,
+        })
+      }
+      message.retry({ delaySeconds })
+      return
+    }
+
     for (const message of batch.messages) {
       const body = message.body
 
       switch (body) {
-        case CRAWL_QUEUE_MESSAGE:
+        case LEGACY_TOPLIST_MESSAGE:
           try {
-            await handleToplistCrawling(env)
-          } catch (error) {
-            console.error('Failed to process toplist crawling queue message.', error)
+            await startToplistPlan(env, message.timestamp.getTime())
+          } catch {
+            console.error('Toplist start failed.', { id: message.id, delivery: message.attempts })
+            message.retry({ delaySeconds: 60 })
+            continue
           }
           break
 
@@ -71,7 +107,7 @@ export default {
           break
 
         default:
-          console.warn('Discarding unexpected queue message payload.', { body })
+          console.warn('Discarding unexpected queue message.', { id: message.id })
           break
       }
 
@@ -82,25 +118,68 @@ export default {
 
 // 用于在指定地区（APAC）代理外部请求的 Durable Object
 export class FetchProxy implements DurableObject {
+  private readonly storage: DurableObjectStorage
+  private lastToplistAt?: number
+
+  constructor(state: DurableObjectState) {
+    this.storage = state.storage
+  }
+
   async fetch(request: Request): Promise<Response> {
+    let toplist = false
     try {
+      // 仅内部绑定可达。发生 D1 故障时覆盖同一个键，不保存页面、凭据或历史进度。
+      if (request.url === RETRY_PROOF_URL) {
+        if (request.method === 'PUT') {
+          await this.storage.put('toplistRetry', retryProofSchema.parse(await request.json()))
+          return new Response(null, { status: 204 })
+        }
+        return Response.json((await this.storage.get('toplistRetry')) ?? null)
+      }
       const url = new URL(request.url)
       const to = url.searchParams.get('to')
       if (!to) {
         return Response.json({ error: 'Missing query param "to"' }, { status: 400 })
       }
 
-      // 复用原请求的方法/请求头/请求体，仅替换目标 URL
+      // 消息抵达代理时可能已经跨日或距离上一页不足 5 秒，在真正出站前再核对一次。
+      const target = new URL(to)
+      toplist = target.hostname === 'e-hentai.org' && target.pathname === '/toplist.php'
+      if (toplist || target.hostname === 'api.e-hentai.org' || target.hostname === 'ehgt.org') {
+        if (this.lastToplistAt === undefined) {
+          const last = await this.storage.get<number>('lastToplistAt')
+          this.lastToplistAt ??= last ?? 0
+        }
+        // 等待期间可能有其他请求先出站，唤醒后需重新核对。
+        while (this.lastToplistAt + REQUEST_GAP_MS > Date.now()) {
+          await delay(this.lastToplistAt + REQUEST_GAP_MS - Date.now())
+        }
+      }
+      let recorded: Promise<void> | undefined
+      if (toplist) {
+        if (url.searchParams.get('date') !== utcDate()) return new Response(null, { status: 410 })
+        // 写入与 fetch 在同一轮发起，避免把一次异步写入的耗时算进间隔。
+        this.lastToplistAt = Date.now()
+        recorded = this.storage.put('lastToplistAt', this.lastToplistAt)
+      }
+      // 显式传递取消信号，代理也独立限制榜单请求和响应流的生命周期。
       const forwardReq = new Request(to, request)
-      // 避免抓取过程意外写入缓存
-      const resp = await fetch(forwardReq, { cf: { cacheTtl: 0, cacheEverything: false } })
+      const signal = toplist ? AbortSignal.any([request.signal, AbortSignal.timeout(30000)]) : request.signal
+      const outgoing = fetch(forwardReq, {
+        signal,
+        redirect: toplist ? 'manual' : forwardReq.redirect,
+        cf: { cacheTtl: 0, cacheEverything: false },
+      })
+      const [resp] = await Promise.all([outgoing, recorded])
       return new Response(resp.body, {
         status: resp.status,
         statusText: resp.statusText,
         headers: resp.headers,
       })
-    } catch (err) {
-      console.error('FetchProxy error', err)
+    } catch {
+      // 代理异常时不知道原站的响应，不能把它当作可签发重试回执的 HTTP 502。
+      if (toplist) throw new Error('Toplist proxy request failed')
+      console.error('FetchProxy error')
       return Response.json({ error: 'FetchProxy failed' }, { status: 502 })
     }
   }

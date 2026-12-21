@@ -7,7 +7,7 @@ import {
   type QueryResponseItem,
 } from '@ehentai-toplist-archive/db'
 import { getCloudflareContext } from '@opennextjs/cloudflare'
-import { and, eq, getTableColumns } from 'drizzle-orm'
+import { and, eq, getTableColumns, sql } from 'drizzle-orm'
 
 import { isPeriodType, isValidListDate } from '@/lib/url-params'
 
@@ -62,7 +62,7 @@ export async function queryToplistItems(listDate: string, periodType: PeriodType
   const key = `https://cache.local/toplist/${listDate}/${periodType}`
   let cache: Cache | undefined
   try {
-    cache = await caches.open('toplist-items-v1')
+    cache = await caches.open('toplist-items-v2')
     const response = await cache.match(key)
     if (response?.ok) {
       const items = await response.json()
@@ -84,20 +84,23 @@ async function selectToplistItems(listDate: string, periodType: PeriodType): Pro
   const toplistItemsTable = getToplistItemsTableByYear(listDate)
   const db = createDbClient(getCloudflareContext().env)
 
-  // oxlint-disable-next-line no-unused-vars -- 从查询列中排除榜单日期和周期
-  const { list_date, period_type, ...toplistColumns } = getTableColumns(toplistItemsTable)
-  // oxlint-disable-next-line no-unused-vars -- 从查询列中排除更新时间和评分
-  const { updated_at, rating, ...galleryColumns } = getTableColumns(galleriesTable)
+  // 排名字段只来自当日分区。画廊资料可能尚未入库，旧画廊积分也没有可追溯的日期和周期。
+  // oxlint-disable-next-line no-unused-vars -- 显式排除画廊侧的同名字段和内部字段
+  const { gallery_id, points, created_at, updated_at, rating, gallery_name, ...galleryColumns } =
+    getTableColumns(galleriesTable)
 
   const result = await db
     .select({
-      ...toplistColumns,
+      gallery_id: toplistItemsTable.gallery_id,
+      rank: toplistItemsTable.rank,
+      points: toplistItemsTable.points,
+      gallery_name: sql<string>`coalesce(nullif(trim(${gallery_name}), ''), 'ID ' || ${toplistItemsTable.gallery_id})`,
       ...galleryColumns,
       preview_width: galleryPreviewAssetsTable.width,
       preview_height: galleryPreviewAssetsTable.height,
     })
     .from(toplistItemsTable)
-    .innerJoin(galleriesTable, eq(toplistItemsTable.gallery_id, galleriesTable.gallery_id))
+    .leftJoin(galleriesTable, eq(toplistItemsTable.gallery_id, galleriesTable.gallery_id))
     .leftJoin(
       galleryPreviewAssetsTable,
       and(
@@ -109,5 +112,5 @@ async function selectToplistItems(listDate: string, periodType: PeriodType): Pro
     .where(and(eq(toplistItemsTable.list_date, listDate), eq(toplistItemsTable.period_type, periodType)))
     .orderBy(toplistItemsTable.rank)
 
-  return result as QueryResponseItem[]
+  return result
 }

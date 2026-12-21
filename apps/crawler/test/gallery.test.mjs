@@ -2,12 +2,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
-import { crawlToplistPage, parseToplistHtml } from '../src/crawl-toplist.ts'
+import { parseToplistHtml } from '../src/crawl-toplist.ts'
 import { syncGalleryPreviewAsset } from '../src/preview-assets.ts'
 import { parsedGallerySchema } from '../src/schemas.ts'
 import { handleUpdateGallery } from '../src/update-gallery.ts'
 
-import { setup } from './gallery-fixture.mjs'
+import { setup, ingestSample } from './gallery-fixture.mjs'
 
 const galleryUrl = 'https://e-hentai.org/g/101/0123456789/'
 
@@ -120,7 +120,7 @@ test('榜单缺少可选字段时保留已有数据，缺少链接时不覆盖�
   const { db, env } = setup(t, () => new Response(responseHtml))
   db.prepare(`INSERT INTO galleries (gallery_id, gallery_length, preview_url, tags, tags_zh, uploader)
     VALUES (101, 42, 'cover', 'tag', '标签', 'author')`).run()
-  await crawlToplistPage(env, 'day', 'https://e-hentai.org/toplist.php')
+  await ingestSample(db, env, 'day')
   const row = db.prepare('SELECT * FROM galleries').get()
   assert.equal(row.gallery_name, 'New title')
   assert.equal(row.gallery_url, galleryUrl)
@@ -130,7 +130,7 @@ test('榜单缺少可选字段时保留已有数据，缺少链接时不覆盖�
   assert.equal(row.tags_zh, '标签')
   assert.equal(row.uploader, 'author')
   responseHtml = html.replace(`href="${galleryUrl}"`, '').replace('New title', 'Missing link')
-  await crawlToplistPage(env, 'month', 'https://e-hentai.org/toplist.php')
+  await ingestSample(db, env, 'month')
   assert.deepEqual(db.prepare('SELECT * FROM galleries').get(), row)
   assert.equal(db.prepare("SELECT rank FROM toplist_items_2026 WHERE period_type = 'month'").get().rank, 1)
 })

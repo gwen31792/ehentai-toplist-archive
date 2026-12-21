@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
-import { crawlToplistPage } from '../src/crawl-toplist.ts'
 import { handleUpdateGallery } from '../src/update-gallery.ts'
 
-import { setup } from './gallery-fixture.mjs'
+import { setup, ingestSample } from './gallery-fixture.mjs'
 
 const HOUR = 3600
 const tokenFor = gid => 'abc' + gid
@@ -35,6 +35,40 @@ function setupApi(t, size, respond = responseFor) {
   const row = id => db.prepare('SELECT * FROM galleries WHERE gallery_id=?').get(id)
   return { db, env, requests, waits, row, log, warn }
 }
+
+test('核对 SQL 区分当日上榜、跨年首次上榜、首次入库以及全库详情候选', async t => {
+  const { db, env, requests } = setupApi(t, 10)
+  db.exec(`
+    INSERT INTO toplist_items_2026 VALUES
+      (1,1,'2026-06-15','day',3), (2,2,'2026-06-15','day',2), (3,3,'2026-06-15','day',1),
+      (2,1,'2026-06-15','all',2), (1,1,'2026-06-14','year',4);
+    CREATE TABLE toplist_items_2025(gallery_id INTEGER, list_date TEXT);
+    INSERT INTO toplist_items_2025 VALUES(2,'2025-12-31');
+    UPDATE galleries SET created_at='2026-06-15' WHERE gallery_id IN (2,4);
+    UPDATE galleries SET updated_at='2026-05-14' WHERE gallery_id IN (1,5);
+    UPDATE galleries SET updated_at='2026-05-15' WHERE gallery_id=7;
+    UPDATE galleries SET gallery_url='invalid' WHERE gallery_id=3;
+    UPDATE galleries SET gallery_url='https://e-hentai.org/g/7/abc' WHERE gallery_id=8;
+    UPDATE galleries SET gallery_url=gallery_url || 'extra' WHERE gallery_id=9;
+    UPDATE galleries SET gallery_url=gallery_url || '-' WHERE gallery_id=10;
+  `)
+  const checks = readFileSync(new URL('../../../packages/db/sql/check-toplist.sql', import.meta.url), 'utf8')
+    .replaceAll('{DATE}', '2026-06-15')
+    .replaceAll('{YEAR}', '2026')
+    .split(';')
+  const check = name => db.prepare(checks.find(query => query.includes(' AS ' + name))).get()
+  assert.deepEqual({ ...check('unique_ids') }, { unique_ids: 3, unchecked: 2, missing: 0 })
+  assert.equal(check('new_galleries').new_galleries, 2)
+  assert.equal(db.prepare(check('first_ranked_sql').first_ranked_sql).get().first_ranked, 1)
+  assert.deepEqual({ ...check('pending_first_check') }, { pending_first_check: 3, due_recheck: 2 })
+  await handleUpdateGallery(env)
+  assert.deepEqual(
+    requests[0].body.gidlist.map(([gid]) => gid),
+    [2, 4, 6, 1, 5],
+  )
+  assert.deepEqual({ ...check('pending_first_check') }, { pending_first_check: 0, due_recheck: 0 })
+  assert.equal(check('new_galleries').new_galleries, 2)
+})
 
 for (const [size, batches] of [
   [0, []],
@@ -203,6 +237,7 @@ test('原站不可见的旧占位记录仍用可用元数据回填，标题、�
         tags: 'l:english, a:test, a:extra, f:second, m:first, unknown:name',
         tags_zh: 'l:英语, a:测试, a:extra, f:second, m:first, unknown:name',
         updated_at: '2026-06-15',
+        created_at: null,
       },
     )
   }
@@ -317,14 +352,14 @@ test('首次获取空结果与复查无资料都写日期，榜单仍写入名�
       .join('')
     + '</table>'
   const toplistEnv = { ...env, FETCH_DO: { ...env.FETCH_DO, get: () => ({ fetch: () => new Response(html) }) } }
-  await crawlToplistPage(toplistEnv, 'day', 'https://e-hentai.org/toplist.php')
+  await ingestSample(db, toplistEnv, 'day')
   assert.equal(row(1).gallery_name, null)
   assert.equal(row(1).tags, null)
   assert.equal(row(1).updated_at, '2026-06-15')
   assert.equal(row(2).gallery_name, 'Old')
   assert.equal(row(2).tags, 'a:old')
   assert.equal(row(2).updated_at, '2026-06-15')
-  assert.equal(db.prepare('SELECT count(*) AS n FROM toplist_items_2026').get().n, 2)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM toplist_items_2026 WHERE points=5').get().n, 2)
   await handleUpdateGallery(env)
   assert.equal(requests.length, 1)
 })
@@ -415,3 +450,58 @@ for (const [scenario, reply] of [
     if (scenario.includes('451')) assert.ok(warn.mock.calls.some(c => c.arguments[0].includes('GB')))
   })
 }
+
+test('榜单与 gdata 先后写入互不覆盖，跨日仍保留下架画廊的完整标签、译文和各期积分', async t => {
+  const { db, env, row } = setupApi(t, 1, () =>
+    Response.json({
+      gmetadata: [
+        metadata(1, {
+          expunged: true,
+          tags: ['artist:old', 'no prefix'],
+          posted: '1797431077',
+          thumb: 'https://ehgt.org/old.webp',
+        }),
+      ],
+    }),
+  )
+  env.KV.get = async () =>
+    new Map([
+      ['a:old', '历史'],
+      ['t:no prefix', '临时'],
+      ['a:new', '新'],
+    ])
+  const ingest = async (period, points) => {
+    const html = `<table><tr><td><p>#1</p><p>${points}</p></td><td></td>
+      <td><img alt="First"><div onclick="popup('gid=1')"></div></td>
+      <td><a href="${urlFor(1)}"></a><div></div><div><div title="artist:new">new</div></div></td><td></td></tr></table>`
+    await ingestSample(
+      db,
+      { ...env, FETCH_DO: { ...env.FETCH_DO, get: () => ({ fetch: () => new Response(html) }) } },
+      period,
+    )
+  }
+  await ingest('day', '0')
+  assert.equal(row(1).tags_zh, 'a:新')
+  assert.equal(row(1).updated_at, null)
+  await handleUpdateGallery(env)
+  const detail = row(1)
+  assert.equal(detail.tags, 'a:old, t:no prefix')
+  assert.equal(detail.tags_zh, 'a:历史, t:临时')
+  assert.equal(detail.published_time, '2026-12-16 14:24')
+  assert.equal(detail.preview_url, 'https://ehgt.org/old.webp')
+  await ingest('month', '9,876')
+  t.mock.timers.tick(86400000)
+  await ingest('day', '37')
+  assert.deepEqual(row(1), detail)
+  assert.deepEqual(
+    db
+      .prepare('SELECT list_date,period_type,rank,points FROM toplist_items_2026 ORDER BY list_date,period_type')
+      .all()
+      .map(Object.values),
+    [
+      ['2026-06-15', 'day', 1, 0],
+      ['2026-06-15', 'month', 1, 9876],
+      ['2026-06-16', 'day', 1, 37],
+    ],
+  )
+})

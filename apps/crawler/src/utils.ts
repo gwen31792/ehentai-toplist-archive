@@ -48,66 +48,33 @@ export function delay(ms: number): Promise<void> {
 }
 
 // 451 响应不会附带详细错误信息，这里通过 Cloudflare trace 接口补充请求上下文，便于定位封锁来源。
-export async function logCloudflareExecutionInfo(
-  env: Env,
-  response: Response,
-  requestUrl: string,
-): Promise<Record<string, string> | null> {
-  const blockedHeaders = {
-    cfRay: response.headers.get('cf-ray'),
-    cfCacheStatus: response.headers.get('cf-cache-status'),
-    server: response.headers.get('server'),
-    date: response.headers.get('date'),
-  }
-
+export async function logCloudflareExecutionInfo(env: Env, response: Response): Promise<Record<string, string> | null> {
+  // 只需要地区来判定是否停止，避免将请求地址、响应正文和 trace 中的 IP 写入日志。
   let traceInfo: Record<string, string> | null = null
-
   try {
-    const traceResponse = await cfFetch(env, 'https://cloudflare.com/cdn-cgi/trace', { method: 'GET' })
-
+    const traceResponse = await cfFetch(env, 'https://cloudflare.com/cdn-cgi/trace', {
+      method: 'GET',
+      signal: AbortSignal.timeout(30000),
+    })
     if (traceResponse.ok) {
-      const traceText = await traceResponse.text()
-      traceInfo = Object.fromEntries(
-        traceText
-          .trim()
-          .split('\n')
-          .map(line => line.split('='))
-          .filter((parts): parts is [string, string] => parts.length === 2),
-      )
-    } else {
-      console.warn('Failed to fetch Cloudflare trace info.', {
-        status: traceResponse.status,
-        statusText: traceResponse.statusText,
-      })
+      const loc = (await traceResponse.text()).match(/^loc=([A-Z]{2})$/im)?.[1]
+      if (loc) traceInfo = { loc }
     }
-  } catch (error) {
-    console.warn('Error while fetching Cloudflare trace info.', error)
+  } catch {
+    console.warn('Cloudflare trace unavailable.')
   }
-
-  let responseBodyPreview: string | null = null
-
-  try {
-    const text = await response.text()
-    responseBodyPreview = text.length > 500 ? `${text.slice(0, 500)}…` : text
-  } catch (error) {
-    console.warn('Unable to read 451 response body for logging.', error)
-  }
-
-  console.error('Received 451 response when crawling toplist.', {
-    requestUrl,
-    blockedHeaders,
-    traceInfo,
-    responseBodyPreview,
-  })
-
+  console.warn('Access denied.', { status: response.status, loc: traceInfo?.loc })
   return traceInfo
 }
 
 // 使用 Durable Object 代理发起外部请求，强制从 APAC 机房出站，减少 451 触发概率。
-export async function cfFetch(env: Env, url: string, init?: RequestInit): Promise<Response> {
+export async function cfFetch(env: Env, url: string, init?: RequestInit, listDate?: string): Promise<Response> {
   const stub = getFetchStub(env)
-  const proxyUrl = `https://internal/fetch-proxy?to=${encodeURIComponent(url)}`
-  return stub.fetch(proxyUrl, init)
+  const proxyUrl = new URL('https://internal/fetch-proxy')
+  proxyUrl.searchParams.set('to', url)
+  // 归档日期只在代理内部使用，不加入原站请求。
+  if (listDate) proxyUrl.searchParams.set('date', listDate)
+  return stub.fetch(proxyUrl.href, init)
 }
 
 // 构建 e-hentai.org 请求所需的 cookie 字符串
@@ -128,15 +95,20 @@ export function buildEhentaiCookie(env: Env, additionalCookies?: string): string
 }
 
 // 访问 e-hentai.org 的封装函数，自动带上认证 cookie
-export async function ehentaiFetch(env: Env, url: string, init?: RequestInit): Promise<Response> {
+export async function ehentaiFetch(env: Env, url: string, listDate: string, init?: RequestInit): Promise<Response> {
   const cookie = buildEhentaiCookie(env, 'nw=1')
   const headers = new Headers(init?.headers)
   headers.set('Cookie', cookie)
 
-  return cfFetch(env, url, {
-    ...init,
-    headers,
-  })
+  return cfFetch(
+    env,
+    url,
+    {
+      ...init,
+      headers,
+    },
+    listDate,
+  )
 }
 
 // D1 操作重试包装器，处理网络连接丢失和超时错误
@@ -152,9 +124,14 @@ export async function retryD1Operation<T>(
     } catch (error) {
       if (attempt === maxRetries) throw error
 
+      // Drizzle 可能把 D1 的具体错误保存在 cause 中。
       const isRetryable =
         error instanceof Error
-        && (error.message.includes('Network connection lost') || error.message.includes('exceeded timeout'))
+        && [error, error.cause].some(
+          reason =>
+            reason instanceof Error
+            && (reason.message.includes('Network connection lost') || reason.message.includes('exceeded timeout')),
+        )
 
       if (!isRetryable) throw error
 

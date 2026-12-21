@@ -102,11 +102,7 @@ export async function fetchGalleryUpdates(env: Env, requests: GalleryRequest[]):
   if ([401, 403, 429, 451].includes(status) || (!response.ok && response.headers.has('Retry-After'))) {
     if (status === 451) {
       // 复用原有地区检查，避免将 API 响应正文写入诊断日志。
-      const trace = await logCloudflareExecutionInfo(
-        env,
-        new Response(null, { status, headers: response.headers }),
-        GDATA_URL,
-      )
+      const trace = await logCloudflareExecutionInfo(env, response)
       if (trace?.loc?.toUpperCase() === 'GB') throw new AbortCrawlError('Gallery API blocked in GB.', { status })
     }
     throw new TemporaryBanError('Gallery API access restricted.', { status })
