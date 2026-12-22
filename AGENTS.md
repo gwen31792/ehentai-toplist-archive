@@ -120,7 +120,7 @@ Crawler 使用 Zod 解析 Cheerio 提取的 HTML 数据，因为：
 - 路由: `/[locale]?date=YYYY-MM-DD&period_type=day|month|year|all`
 - `useSearchParams` 必须包裹在 Suspense 边界中（Next.js 15）
 - 默认值：`date` = UTC 昨天，`period_type` = `'day'`
-- 日期范围：2023-11-15 至 UTC 昨天，详见[历史榜单访问规则](docs/toplist-history-only.md)
+- 日期范围：2023-11-15 至 UTC 昨天，详见[历史榜单访问规则](docs/toplist-operations.md#历史榜单访问规则)
 
 ### i18n
 - 翻译文件：`apps/web/messages/{en,zh}.json`

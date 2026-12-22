@@ -34,6 +34,6 @@ pnpm --dir apps/crawler exec cf deploy --dry-run
 | `15 * * * *` | `update-gallery` | [画廊详情抓取与回填](../../docs/gallery-detail-backfill.md) |
 | `30 */3 * * *` | `sync-preview-assets` | 补齐预览图尺寸 |
 
-榜单由 Cloudflare Queues 在原消息上延迟重试。D1 的 `toplist_crawl_runs` 每个 UTC 归档日只保存一条调度记录，已有排名和积分用于核对实际缺口。旧队列中的 `crawl-toplists` 仅兼容同日启动或恢复。详见[迁移、上线和故障恢复](../../docs/toplist-operations.md)。
+榜单由 Cloudflare Queues 在原消息上延迟重试。D1 的 `toplist_crawl_runs` 每个 UTC 归档日只保存一条调度记录，已有排名和积分用于核对实际缺口。旧队列中的 `crawl-toplists` 仅兼容同日启动或恢复。详见[四榜采集与归档规则](../../docs/toplist-operations.md)。
 
 `FETCH_DO` 继续绑定到 `FetchProxy`。原迁移 `0001_add_fetch_proxy` 使用 `new_classes` 创建命名空间，按 [Cloudflare 迁移规则](https://developers.cloudflare.com/cf/wrangler/reference/#convert-durable-object-migrations) 在 `worker.exports` 中声明 `legacy-kv`，沿用该命名空间。

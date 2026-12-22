@@ -22,7 +22,7 @@
 - [DataTable](../apps/web/src/components/data-table.tsx) 已先筛选再分页。用 `data.length` 和 `filteredRowCount` 提供总数和匹配数。切换日期、周期、每页条数或筛选条件后回到第 1 页。没有存档和筛选零匹配时均隐藏分页，保留两种不同的空状态提示。
 - [表格默认偏好](../apps/web/src/lib/table-preferences.ts)和[客户端持久化](../apps/web/src/lib/stores/table-store.ts)共同决定每页条数。若调整默认值，检查服务端首屏与客户端恢复偏好后是否一致。新增文案同步到[中文](../apps/web/messages/zh.json)和[英文](../apps/web/messages/en.json)。
 
-本项只改 Web 客户端分页。切页复用当前榜单数据，不增加榜单查询，不改 API、D1 或爬虫。日期开放范围见[仅展示历史榜单](toplist-history-only.md)，单独实施。记录数不代表采集进度。
+本项只改 Web 客户端分页。切页复用当前榜单数据，不增加榜单查询，不改 API、D1 或爬虫。日期开放范围沿用[历史榜单访问规则](toplist-operations.md#历史榜单访问规则)。记录数不代表采集进度。
 
 ## 验收示例
 
