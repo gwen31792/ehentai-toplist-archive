@@ -132,8 +132,8 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
 
   // 触发持久化状态水合（skipHydration: true）
   useEffect(() => {
-    void hydrateTableStoreOnce()
-  }, [])
+    void hydrateTableStoreOnce(initialPreferences)
+  }, [initialPreferences])
 
   // 在客户端持久化状态恢复前，先使用 server 传下来的首屏偏好，避免默认列闪一下。
   const effectiveTagFilterMode = hasHydrated ? tagFilterMode : initialPreferences.tagFilterMode
@@ -525,15 +525,12 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
       </div>
 
       {filteredRowCount > 0 && (
-        <TablePagination<QueryResponseItem>
-          // pageSize 变化后强制重建分页组件，避免旧页码和新分页大小短暂串状态。
+        <TablePagination
+          // 切换页码、页长或筛选范围后丢弃尚未提交的跳转输入。
           key={`${effectivePageSize}-${pageIndex}-${filteredRowCount}`}
           table={table}
-          content={{
-            itemsPerPage: t('itemsPerPage'),
-            page: t('page'),
-            of: t('of'),
-          }}
+          totalCount={data.length}
+          matchedCount={columnFilters.length ? filteredRowCount : undefined}
         />
       )}
     </div>

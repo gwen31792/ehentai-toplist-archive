@@ -5,6 +5,7 @@ import { persist, createJSONStorage } from 'zustand/middleware'
 
 import {
   defaultTablePreferences,
+  normalizeTablePreferences,
   serializeTablePreferences,
   TABLE_PREFERENCES_COOKIE,
   type TablePreferences,
@@ -201,12 +202,18 @@ export const useTableStore = create<TableState>()(
 let tableStoreHydrationPromise: Promise<void> | undefined
 
 // DataTable 会因查询条件变化而 remount；这里把持久化状态恢复收敛为客户端一次，避免重复读写 storage。
-export function hydrateTableStoreOnce(): Promise<void> {
+export function hydrateTableStoreOnce(initialPreferences: TablePreferences): Promise<void> {
   if (useTableStore.persist.hasHydrated()) {
     return tableStoreHydrationPromise ?? Promise.resolve()
   }
 
-  tableStoreHydrationPromise ??= Promise.resolve(useTableStore.persist.rehydrate()).finally(() => {
+  if (tableStoreHydrationPromise) return tableStoreHydrationPromise
+
+  // 优先恢复 localStorage，缺失的偏好沿用首屏 cookie，避免把已保存的每页 10 条覆盖成新默认值。
+  useTableStore.persist.setOptions({
+    merge: (saved, current) => ({ ...current, ...normalizeTablePreferences(saved, initialPreferences) }),
+  })
+  tableStoreHydrationPromise = Promise.resolve(useTableStore.persist.rehydrate()).finally(() => {
     tableStoreHydrationPromise = undefined
   })
 

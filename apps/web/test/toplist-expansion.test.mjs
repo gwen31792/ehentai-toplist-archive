@@ -14,15 +14,18 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { migrateToplist } from '../../../packages/db/sql/migrate-toplist.mjs'
 import { GET } from '../src/app/api/data/route.ts'
 import { buildColumnFilters, filterTags, filterType } from '../src/lib/table-filters.ts'
+import { getPageItems, parsePageInput } from '../src/lib/table-pagination.ts'
 import {
   defaultTablePreferences,
   deserializeTablePreferences,
+  normalizeTablePreferences,
   serializeTablePreferences,
 } from '../src/lib/table-preferences.ts'
 import { queryToplistItems } from '../src/lib/toplist-data.ts'
 
 const date = '2026-06-15'
 const messages = JSON.parse(readFileSync(new URL('../messages/en.json', import.meta.url), 'utf8'))
+const zhMessages = JSON.parse(readFileSync(new URL('../messages/zh.json', import.meta.url), 'utf8'))
 
 // 在实际查询执行前记录同一 SQL 和参数的查询计划，避免手写简化 SQL 掩盖额外的排序。
 function setup(t) {
@@ -167,6 +170,74 @@ function model(data, pageSize, filters = []) {
   return table
 }
 
+test('少量页码全部显示，长榜首尾和中间页均保留九个位置', () => {
+  assert.deepEqual(getPageItems(1, 1), [1])
+  assert.deepEqual(getPageItems(2, 2), [1, 2])
+  assert.deepEqual(getPageItems(5, 9), [1, 2, 3, 4, 5, 6, 7, 8, 9])
+  assert.deepEqual(getPageItems(1, 100), [1, 2, 3, 4, 5, 6, 7, 'after', 100])
+  assert.deepEqual(getPageItems(5, 10), [1, 2, 3, 4, 5, 6, 7, 'after', 10])
+  assert.deepEqual(getPageItems(6, 10), [1, 'before', 4, 5, 6, 7, 8, 9, 10])
+  assert.deepEqual(getPageItems(25, 50), [1, 'before', 23, 24, 25, 26, 27, 'after', 50])
+  assert.deepEqual(getPageItems(50, 50), [1, 'before', 44, 45, 46, 47, 48, 49, 50])
+})
+
+test('页码只接受范围内的十进制整数，筛选后按新的总页数校验', async () => {
+  const table = model(rows(1000), 20)
+  const parse = value => parsePageInput(value, table.getPageCount())
+  for (const input of ['', ' ', 'abc', '1.5', '2.0', '1e1', '0x10', '12x', '-1', '0', '51']) {
+    assert.equal(parse(input), null, input)
+  }
+  assert.equal(parse('1'), 1)
+  assert.equal(parse('25'), 25)
+  assert.equal(parse('50'), 50)
+  table.setColumnFilters(buildColumnFilters(null, new Set(['Art']), 'or'))
+  assert.equal(parse('50'), null)
+  assert.equal(parse('2'), 2)
+  await Promise.resolve()
+  table.lastPage()
+  const last = table.getRowModel().rows
+  assert.equal(last.length, 17)
+  assert.deepEqual([last[0].original.rank, last.at(-1).original.rank], [22, 38])
+})
+
+test('仅无有效偏好时默认每页 20 条，旧 Cookie 和部分本地偏好保留每页 10 条及列设置', () => {
+  assert.equal(deserializeTablePreferences(undefined).pageSize, 20)
+  for (const pageSize of [0, -1, 25, 10.5, '10']) assert.equal(normalizeTablePreferences({ pageSize }).pageSize, 20)
+  const saved = {
+    ...defaultTablePreferences,
+    pageSize: 10,
+    columnSizing: { rank: 90 },
+    columnVisibility: { ...defaultTablePreferences.columnVisibility, preview_url: false },
+  }
+  const initial = deserializeTablePreferences(serializeTablePreferences(saved))
+  assert.deepEqual(initial, saved)
+  assert.deepEqual(normalizeTablePreferences(undefined, initial), saved)
+  assert.deepEqual(normalizeTablePreferences({ pageSize: 50 }, initial), { ...saved, pageSize: 50 })
+})
+
+test('客户端优先恢复本地页长，切换榜单时沿用用户刚保存的页长及原有列设置', async t => {
+  const storage = new Map([['data-table-store', JSON.stringify({ state: { pageSize: 10 }, version: 0 })]])
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
+  })
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original)
+    else delete globalThis.localStorage
+  })
+
+  // Zustand 在模块初始化时绑定 storage，单独加载测试实例，避免影响表格首屏测试。
+  const { hydrateTableStoreOnce, useTableStore } = await import('../src/lib/stores/table-store.ts?hydration')
+  const initial = normalizeTablePreferences({ columnSizing: { rank: 90 }, columnVisibility: { preview_url: false } })
+  await hydrateTableStoreOnce(initial)
+  assert.equal(useTableStore.getState().pageSize, 10)
+  useTableStore.getState().setPageSize(50)
+  await hydrateTableStoreOnce(defaultTablePreferences)
+  assert.equal(useTableStore.getState().pageSize, 50)
+  assert.deepEqual(JSON.parse(storage.get('data-table-store')).state, { ...initial, pageSize: 50 })
+})
+
 test('按筛选结果分页，历史、部分榜和空榜没有固定页数，切换页长偏好可恢复', async t => {
   for (const [length, counts] of [
     [1000, [100, 50, 20, 10]],
@@ -252,11 +323,11 @@ test('实际表格首屏保留空字段、无链接和缺图行，积分区分 0
   const data = rows(1000)
   Object.assign(data[0], { gallery_name: 'ID 1', gallery_url: null, preview_url: null })
   Object.assign(data[2], { gallery_url: 'invalid', preview_url: 'https://invalid.example/a.jpg' })
-  const render = (items, pageSize = 10) =>
+  const render = (items, pageSize = defaultTablePreferences.pageSize, locale = 'en') =>
     renderToStaticMarkup(
       React.createElement(
         NextIntlClientProvider,
-        { locale: 'en', messages, timeZone: 'UTC' },
+        { locale, messages: locale === 'zh' ? zhMessages : messages, timeZone: 'UTC' },
         React.createElement(DataTable, {
           data: items,
           initialPreferences: {
@@ -267,7 +338,7 @@ test('实际表格首屏保留空字段、无链接和缺图行，积分区分 0
         }),
       ),
     )
-  const markup = render(data)
+  const markup = render(data, 10)
   t.diagnostic('10-row table HTML bytes ' + Buffer.byteLength(markup))
   assert.match(markup, /ID 1</)
   assert.match(markup, /—</)
@@ -275,10 +346,27 @@ test('实际表格首屏保留空字段、无链接和缺图行，积分区分 0
   assert.doesNotMatch(markup, /invalid.example|href="invalid"|Title 11</)
   assert.equal((markup.match(/<img /g) ?? []).length, 8)
   assert.match(markup, /Page 1 of 100/)
+  assert.match(markup, /1,000 total/)
+  assert.match(markup, /placeholder="1–100"/)
+  assert.match(markup, /<button[^>]*title="First page"[^>]*disabled/)
+  assert.match(markup, /<button[^>]*title="Previous page"[^>]*disabled/)
+  assert.doesNotMatch(markup, /<button[^>]*title="(Next|Last) page"[^>]*disabled/)
   assert.match(render(data, 100), /Page 1 of 10/)
-  assert.match(render(data.slice(0, 200)), /Page 1 of 20/)
-  assert.match(render(data.map(r => ({ ...r, tags: null, gallery_type: null }))), /Page 1 of 100/)
+  assert.match(render(data.slice(0, 200)), /Page 1 of 10/)
+  assert.match(render(data.map(r => ({ ...r, tags: null, gallery_type: null }))), /Page 1 of 50/)
+  const zh = render(data, undefined, 'zh')
+  assert.match(zh, /共 1,000 条/)
+  assert.match(zh, /第 1 \/ 50 页/)
+  assert.match(zh, /跳至<input[^>]*placeholder="1–50"[^>]*>页/)
+  assert.match(zh, /Title 20</)
+  assert.doesNotMatch(zh, /Title 21</)
+  const single = render(data.slice(0, 17))
+  assert.match(single, /17 total/)
+  assert.match(single, /Rows per page/)
+  assert.match(single, /Page 1 of 1</)
+  assert.equal(single.match(/<button[^>]*title="[^"]+ page"[^>]*disabled/g)?.length, 4)
+  assert.doesNotMatch(single, /Go to page/)
   const empty = render([])
   assert.match(empty, /No archive/)
-  assert.doesNotMatch(empty, /Items per page/)
+  assert.doesNotMatch(empty, /Rows per page|<nav|Go to page/)
 })

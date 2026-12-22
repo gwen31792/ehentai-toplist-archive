@@ -1,79 +1,169 @@
 'use client'
 
-import React from 'react'
+import React, { useState } from 'react'
 
-import { Table } from '@tanstack/react-table'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Ellipsis } from 'lucide-react'
+import { useTranslations } from 'next-intl'
 
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { getPageItems, parsePageInput } from '@/lib/table-pagination'
+import { TABLE_PAGE_SIZES } from '@/lib/table-preferences'
+import { cn } from '@/lib/utils'
 
-interface TablePaginationProps<T = unknown> {
+import type { Table } from '@tanstack/react-table'
+
+interface TablePaginationProps<T> {
   table: Table<T>
-  content: {
-    itemsPerPage: string
-    page: string
-    of: string
-  }
-  allowedPageSizes?: number[]
+  totalCount: number
+  matchedCount?: number
 }
 
-export function TablePagination<T = unknown>({
-  table,
-  content,
-  allowedPageSizes = [10, 20, 50, 100],
-}: TablePaginationProps<T>) {
-  // 直接从 table state 获取当前页大小
-  const pageSize = table.getState().pagination.pageSize
+const arrowProps = {
+  variant: 'outline',
+  size: 'icon',
+  className: 'size-9 bg-zinc-50 disabled:opacity-34 dark:bg-zinc-800',
+} as const
+const dividerClass = 'h-4 w-px bg-zinc-200 dark:bg-zinc-700'
+
+// 输入期间只保存草稿，Enter 和按钮共用表单提交逻辑。
+function PageJump({ pageCount, onJump }: { pageCount: number; onJump: (page: number) => void }) {
+  const t = useTranslations('components.dataTable.pagination')
+  const [draft, setDraft] = useState('')
+  const page = parsePageInput(draft, pageCount)
+  const invalid = draft !== '' && page === null
 
   return (
-    <div className="mt-4 flex items-center justify-between">
-      <div className="flex items-center space-x-2">
-        <span className="text-sm text-zinc-700 dark:text-zinc-300">{content.itemsPerPage}</span>
-        <Select
-          value={String(pageSize)}
-          onValueChange={value => {
-            table.setPageSize(Number(value))
-          }}
-        >
-          <SelectTrigger className="w-[70px] bg-zinc-50 dark:bg-zinc-800">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent className="bg-zinc-50 dark:bg-zinc-800">
-            {allowedPageSizes.map(size => (
-              <SelectItem
-                key={size}
-                value={String(size)}
-                className="dark:hover:bg-zinc-700 dark:data-highlighted:bg-zinc-700"
-              >
-                {size}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-      <div className="flex items-center space-x-2">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => table.previousPage()}
-          disabled={!table.getCanPreviousPage()}
-          className="bg-zinc-50 dark:bg-zinc-800"
-        >
-          <ChevronLeft className="size-4" />
-        </Button>
-        <span className="text-sm text-zinc-700 dark:text-zinc-300">
-          {content.page} {table.getState().pagination.pageIndex + 1} {content.of} {table.getPageCount()}
+    <form
+      className="relative flex items-center gap-2"
+      onSubmit={event => {
+        event.preventDefault()
+        if (page !== null) onJump(page)
+      }}
+    >
+      <label className="flex items-center gap-2">
+        {t.rich('jump', {
+          input: () => (
+            <input
+              inputMode="numeric"
+              autoComplete="off"
+              placeholder={`1–${pageCount}`}
+              value={draft}
+              onChange={event => setDraft(event.target.value)}
+              className={cn(
+                'h-9 w-17 rounded-md border bg-zinc-50 text-center placeholder:text-muted-foreground focus:outline-none dark:bg-zinc-800',
+                invalid
+                  ? 'border-red-700 text-red-700 dark:border-red-400 dark:text-red-400'
+                  : 'border-zinc-200 text-foreground focus:border-2 focus:border-primary dark:border-zinc-700 dark:focus:border-primary',
+              )}
+            />
+          ),
+        })}
+      </label>
+      <Button type="submit" size="sm" disabled={page === null} className="w-16 disabled:opacity-36">
+        {t('go')}
+      </Button>
+      {invalid && (
+        <span className="absolute top-full right-0 mt-2 text-red-700 dark:text-red-400">
+          {t('invalid', { pages: pageCount })}
         </span>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => table.nextPage()}
-          disabled={!table.getCanNextPage()}
-          className="bg-zinc-50 dark:bg-zinc-800"
-        >
-          <ChevronRight className="size-4" />
-        </Button>
+      )}
+    </form>
+  )
+}
+
+// 按钮和输入框统一使用从 1 开始的页码，仅在与 TanStack 交互时转换下标。
+export function TablePagination<T>({ table, totalCount, matchedCount }: TablePaginationProps<T>) {
+  const t = useTranslations('components.dataTable.pagination')
+  const { pageIndex, pageSize } = table.getState().pagination
+  const pageCount = table.getPageCount()
+  const page = pageIndex + 1
+  const goToPage = (target: number) => table.setPageIndex(target - 1)
+  const canGoBack = table.getCanPreviousPage()
+  const canGoForward = table.getCanNextPage()
+
+  return (
+    <div className="mt-4 grid items-center justify-items-center gap-3 pb-9 text-sm whitespace-nowrap text-zinc-700 md:grid-cols-[1fr_1fr] xl:grid-cols-[1fr_auto_1fr] min-[90rem]:gap-x-6 dark:text-zinc-300">
+      <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 sm:gap-x-4 md:justify-start md:justify-self-start min-[90rem]:flex-nowrap">
+        <div className="flex items-center gap-2">
+          {matchedCount !== undefined && (
+            <>
+              <span className="font-medium text-foreground">{t('matched', { count: matchedCount })}</span>
+              <span className="font-medium text-muted-foreground">·</span>
+            </>
+          )}
+          {t('total', { count: totalCount })}
+        </div>
+        <span className={cn(dividerClass, matchedCount === undefined ? 'max-sm:hidden' : 'max-[90rem]:hidden')} />
+        <div className="flex items-center gap-2">
+          {t('perPage')}
+          <Select value={String(pageSize)} onValueChange={value => table.setPageSize(Number(value))}>
+            <SelectTrigger className="h-9 w-18 bg-zinc-50 text-foreground dark:bg-zinc-800">
+              <SelectValue>{pageSize}</SelectValue>
+            </SelectTrigger>
+            <SelectContent side="top" align="start" className="w-22 min-w-0 bg-zinc-50 dark:bg-zinc-800">
+              {TABLE_PAGE_SIZES.map(size => (
+                <SelectItem
+                  key={size}
+                  value={String(size)}
+                  className="focus:bg-zinc-100 data-[state=checked]:bg-zinc-100 dark:focus:bg-zinc-700 dark:data-[state=checked]:bg-zinc-700"
+                >
+                  {size}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      {/* 分两行时把页码放在上方，给跳转框下的校验提示留出空间。 */}
+      <nav className="grid grid-cols-2 items-center gap-2 text-foreground sm:flex md:order-first md:col-span-2 xl:order-none xl:col-span-1">
+        <div className="flex justify-end gap-1">
+          <Button {...arrowProps} title={t('first')} onClick={table.firstPage} disabled={!canGoBack}>
+            <ChevronsLeft />
+          </Button>
+          <Button {...arrowProps} title={t('previous')} onClick={table.previousPage} disabled={!canGoBack}>
+            <ChevronLeft />
+          </Button>
+        </div>
+        <div className="col-span-2 row-start-1 flex justify-center gap-0.5 sm:gap-1">
+          {getPageItems(page, pageCount).map(item =>
+            typeof item === 'number' ? (
+              <Button
+                key={item}
+                variant={item === page ? 'default' : 'ghost'}
+                size="icon"
+                disabled={item === page}
+                className="size-8 hover:bg-zinc-200 disabled:opacity-100 sm:size-9 dark:hover:bg-zinc-700"
+                onClick={() => goToPage(item)}
+              >
+                {item}
+              </Button>
+            ) : (
+              <span key={item} className="grid size-8 place-items-center text-muted-foreground sm:size-9">
+                <Ellipsis className="size-4" />
+              </span>
+            ),
+          )}
+        </div>
+        <div className="flex gap-1">
+          <Button {...arrowProps} title={t('next')} onClick={table.nextPage} disabled={!canGoForward}>
+            <ChevronRight />
+          </Button>
+          <Button {...arrowProps} title={t('last')} onClick={table.lastPage} disabled={!canGoForward}>
+            <ChevronsRight />
+          </Button>
+        </div>
+      </nav>
+
+      <div className="flex flex-wrap items-center justify-center gap-2 sm:flex-nowrap sm:gap-4 md:justify-self-end">
+        <span>{t('status', { page, pages: pageCount })}</span>
+        {pageCount > 1 && (
+          <>
+            <span className={cn(dividerClass, 'max-sm:hidden')} />
+            <PageJump pageCount={pageCount} onJump={goToPage} />
+          </>
+        )}
       </div>
     </div>
   )

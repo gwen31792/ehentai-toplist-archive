@@ -48,9 +48,19 @@
         "gallery_url": "URL",
         "torrents_url": "Torrents"
       },
-      "itemsPerPage": "Items per page",
-      "page": "Page",
-      "of": "of",
+      "pagination": {
+        "total": "{count, number} total",
+        "matched": "{count, number} matched",
+        "perPage": "Rows per page",
+        "first": "First page",
+        "previous": "Previous page",
+        "next": "Next page",
+        "last": "Last page",
+        "status": "Page {page} of {pages}",
+        "jump": "Go to page<input></input>",
+        "go": "Go",
+        "invalid": "Enter a whole number from 1 to {pages}"
+      },
       "noData": "No archive for this date",
       "noMatchingGalleries": "No galleries match your filters",
       "columns": "Columns",

@@ -48,9 +48,19 @@
         "gallery_url": "链接",
         "torrents_url": "种子"
       },
-      "itemsPerPage": "每页项目数",
-      "page": "页",
-      "of": "/",
+      "pagination": {
+        "total": "共 {count, number} 条",
+        "matched": "匹配 {count, number} 条",
+        "perPage": "每页",
+        "first": "首页",
+        "previous": "上一页",
+        "next": "下一页",
+        "last": "末页",
+        "status": "第 {page} / {pages} 页",
+        "jump": "跳至<input></input>页",
+        "go": "跳转",
+        "invalid": "请输入 1–{pages} 之间的整数"
+      },
       "noData": "当天暂无存档",
       "noMatchingGalleries": "没有符合筛选条件的画廊",
       "columns": "列设置",
