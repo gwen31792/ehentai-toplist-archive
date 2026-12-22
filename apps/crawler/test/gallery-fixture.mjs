@@ -15,7 +15,7 @@ export function setup(t, fetch) {
   db.exec(`
     CREATE TABLE galleries (
       gallery_id INTEGER PRIMARY KEY, gallery_name TEXT, gallery_type TEXT, tags TEXT, tags_zh TEXT,
-      published_time TEXT, uploader TEXT, gallery_length INTEGER, points INTEGER, rating REAL,
+      published_time TEXT, uploader TEXT, gallery_length INTEGER, rating REAL,
       torrents_url TEXT, preview_url TEXT, gallery_url TEXT, updated_at TEXT, created_at TEXT
     );
     ${sql('create-toplist-table.sql').replaceAll('{YEAR}', '2026')}

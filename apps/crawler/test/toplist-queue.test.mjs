@@ -216,7 +216,6 @@ for (const scenario of ['正常', '第 60 项重试', '第 60 项延误']) {
         assert.equal(g.published_time, '2026-06-01')
         assert.equal(g.uploader, 'Author')
         assert.equal(g.preview_url, `https://ehgt.org/${rank}.webp`)
-        assert.equal(g.points, null)
         assert.equal(g.created_at, date)
       }
     }
@@ -259,7 +258,7 @@ test('同一页缺行、损坏积分、错误分页后补齐，缺画廊资料�
     if (i === 3) return new Response(html(0, 'day', n => (n === 2 ? { title: '' } : {})))
     return new Response(html(0, 'day', n => ({ score: n })))
   })
-  f.db.exec("INSERT INTO galleries(gallery_id,points,updated_at) VALUES(1,4444,'2026-05-01')")
+  f.db.exec("INSERT INTO galleries(gallery_id,updated_at) VALUES(1,'2026-05-01')")
   await f.consume(undefined, undefined, 'retry')
   assert.deepEqual(Object.values(f.db.prepare('SELECT count(*),count(points) FROM toplist_items_2026').get()), [49, 48])
   assert.equal(f.db.prepare('SELECT points FROM toplist_items_2026 WHERE rank=2').get().points, null)
@@ -269,7 +268,7 @@ test('同一页缺行、损坏积分、错误分页后补齐，缺画廊资料�
   await f.consume()
   assert.equal(f.run().sequence, 2)
   assert.equal(f.db.prepare('SELECT points FROM toplist_items_2026 WHERE rank=2').get().points, 998)
-  assert.equal(f.db.prepare('SELECT points FROM galleries WHERE gallery_id=1').get().points, 4444)
+  assert.equal(f.db.prepare('SELECT updated_at FROM galleries WHERE gallery_id=1').get().updated_at, '2026-05-01')
   assert.equal(f.count(), 50)
   f.deliveries.length = 0
   f.tick(at(25))

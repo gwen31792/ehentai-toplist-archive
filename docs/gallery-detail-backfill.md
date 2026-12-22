@@ -39,7 +39,7 @@
 
 ## 详情字段与历史资料
 
-- 即使 `current_gid` 指向新版，详情任务也只更新本次请求的画廊，保留原 ID、标题、详情链接和积分。
+- 即使 `current_gid` 指向新版，详情任务也只更新本次请求的画廊，保留原 ID、标题和详情链接。各期积分由榜单任务单独保存，详情任务不读写积分。
 - 分类沿用原站名称。`posted` 从 Unix 秒转成 UTC 时间，保留到分钟。上传者为空或为 `(Disowned)` 时保留旧值。页数必须是正整数，评分范围为 0 到 5，零分有效。
 - 取得有效详情后，用核对过的 `gid` 和 `token` 生成 `https://e-hentai.org/gallerytorrents.php?gid={gid}&t={token}`。即使种子数为 0，也保留种子页入口。
 - 榜单和详情共用[链接校验规则](../apps/crawler/src/schemas.ts)。预览图只接受 `https://ehgt.org`，缺图时保留旧图。[尺寸同步](../apps/crawler/src/preview-assets.ts)跳过占位值和无效链接。

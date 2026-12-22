@@ -41,7 +41,7 @@ const galleryPreviewSchema = previewUrlSchema.or(z.literal('unavailable'))
 
 // gdata 从已入库的原站链接提取 token，路径必须对应当前画廊。
 export const parsedGallerySchema = galleryInsertSchema
-  .omit({ points: true, created_at: true })
+  .omit({ created_at: true })
   .extend({
     gallery_id: galleryIdSchema,
     gallery_name: z.string().trim().min(1, 'gallery_name cannot be empty'),

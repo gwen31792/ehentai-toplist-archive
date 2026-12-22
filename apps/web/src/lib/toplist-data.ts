@@ -86,9 +86,9 @@ async function selectToplistItems(listDate: string, periodType: PeriodType): Pro
   const toplistItemsTable = getToplistItemsTableByYear(listDate)
   const db = createDbClient(getCloudflareContext().env)
 
-  // 排名字段只来自当日分区。画廊资料可能尚未入库，旧画廊积分也没有可追溯的日期和周期。
+  // 同一画廊在不同日期和周期的积分可以不同，排名和积分只取自对应榜单。
   // oxlint-disable-next-line no-unused-vars -- 显式排除画廊侧的同名字段和内部字段
-  const { gallery_id, points, created_at, updated_at, rating, gallery_name, ...galleryColumns } =
+  const { gallery_id, created_at, updated_at, rating, gallery_name, ...galleryColumns } =
     getTableColumns(galleriesTable)
 
   const result = await db

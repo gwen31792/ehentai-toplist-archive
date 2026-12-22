@@ -30,7 +30,6 @@ test('榜单插入新画廊，首次详情检查前只补写变化的资料，�
   const first = row()
   assert.equal(first.created_at, '2026-06-15')
   assert.equal(first.updated_at, null)
-  assert.equal(first.points, null)
 
   assert.equal(await save({ gallery_name: 'A' }), 0)
   assert.deepEqual(row(), first)
@@ -44,11 +43,11 @@ test('榜单插入新画廊，首次详情检查前只补写变化的资料，�
   assert.equal(prepare.mock.callCount(), 4)
 })
 
-test('榜单按合并后的时间、预览图和译文判断变化，补写时保留缺省字段、旧积分和创建日期', async t => {
+test('榜单按合并后的时间、预览图和译文判断变化，补写时保留缺省字段和创建日期', async t => {
   const { db, env, row, save } = setupGalleryWrites(t)
   db.prepare(`INSERT INTO galleries (gallery_id, gallery_url, gallery_name, published_time, preview_url,
-    tags, tags_zh, uploader, points, created_at) VALUES (101, ?, 'A', '2026-06-01 12:34',
-    'https://ehgt.org/cover.webp', 'a:test', 'a:测试', 'Author', 5000, '2026-06-10')`).run(galleryUrl)
+    tags, tags_zh, uploader, created_at) VALUES (101, ?, 'A', '2026-06-01 12:34',
+    'https://ehgt.org/cover.webp', 'a:test', 'a:测试', 'Author', '2026-06-10')`).run(galleryUrl)
   const first = row()
   const summary = { gallery_name: 'A', published_time: '2026-06-01', preview_url: 'unavailable', tags: 'a:test' }
   assert.equal(await save(summary), 0)

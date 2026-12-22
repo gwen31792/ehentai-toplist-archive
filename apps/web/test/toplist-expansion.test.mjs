@@ -36,12 +36,12 @@ function setup(t) {
     PRIMARY KEY(gallery_id,rank,list_date,period_type));
     CREATE INDEX list_date_idx_2026 ON toplist_items_2026(list_date);
     CREATE TABLE galleries (gallery_id INTEGER PRIMARY KEY, gallery_name TEXT, gallery_type TEXT, tags TEXT, tags_zh TEXT,
-      published_time TEXT, uploader TEXT, gallery_length INTEGER, points INTEGER, rating REAL,
+      published_time TEXT, uploader TEXT, gallery_length INTEGER, rating REAL,
       torrents_url TEXT, preview_url TEXT, gallery_url TEXT, updated_at TEXT);
     ${readFileSync(new URL('../../../packages/db/sql/create-gallery-preview-assets-table.sql', import.meta.url), 'utf8')}`)
   const insert = db.prepare('INSERT INTO toplist_items_2026 VALUES(?,?,?,?,?)')
   const gallery = db.prepare(
-    'INSERT INTO galleries(gallery_id,gallery_name,points,gallery_type,tags,preview_url,gallery_url) VALUES(?,?,999999,?,?,?,?)',
+    'INSERT INTO galleries(gallery_id,gallery_name,gallery_type,tags,preview_url,gallery_url) VALUES(?,?,?,?,?,?)',
   )
   for (let rank = 1000; rank >= 1; rank--) {
     for (const [i, type] of TOPLIST_PERIOD_TYPES.entries()) insert.run(rank, rank, date, type, 1000 * (i + 1) - rank)
@@ -131,13 +131,41 @@ test('页面与 API 四榜各 1,000 行，联合索引按榜单顺序读取，�
         t.diagnostic('1,000 rows JSON bytes ' + Buffer.byteLength(body) + ', ' + plans.at(-1).join(' / '))
     }
   }
-  db.exec("INSERT INTO galleries(gallery_id, gallery_name,points) VALUES(201,'Restored',-1)")
+  db.exec("INSERT INTO galleries(gallery_id,gallery_name) VALUES(201,'Restored')")
   assert.equal((await queryToplistItems(date, 'day'))[200].gallery_name, 'Restored')
   db.exec("DELETE FROM toplist_items_2026 WHERE period_type='day' AND rank=5 AND list_date='2026-06-15'")
   assert.equal((await queryToplistItems(date, 'day'))[4].rank, 6)
   const old = await queryToplistItems('2026-06-14', 'day')
   assert.equal(old.length, 200)
   assert.ok(old.every(row => row.points === null))
+})
+
+test('画廊表有无旧积分列都不影响网页和 API 的跨榜积分、零分和未知分', async t => {
+  const { db } = setup(t)
+  t.mock.timers.tick(86400000)
+  // 第 1,000 名在日榜为 0，在月榜为 1,000。给同一画廊补一条历史未知积分。
+  db.exec("INSERT INTO toplist_items_2026 VALUES(1000,201,'2026-06-14','day',NULL)")
+  for (const withLegacyPoints of [false, true]) {
+    if (withLegacyPoints) {
+      db.exec(
+        'ALTER TABLE galleries ADD COLUMN points INTEGER; UPDATE galleries SET points=999999 WHERE gallery_id=1000',
+      )
+    }
+    for (const [listDate, period, expected] of [
+      [date, 'day', 0],
+      [date, 'month', 1000],
+      ['2026-06-14', 'day', null],
+    ]) {
+      const items = await queryToplistItems(listDate, period)
+      assert.equal(items.at(-1).gallery_id, 1000)
+      assert.equal(items.at(-1).points, expected)
+      const response = await GET(
+        new Request(`https://example.org/api/data?list_date=${listDate}&period_type=${period}`),
+      )
+      assert.equal(response.status, 200)
+      assert.deepEqual(await response.json(), items)
+    }
+  }
 })
 
 function rows(size) {

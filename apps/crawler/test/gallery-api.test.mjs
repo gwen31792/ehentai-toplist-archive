@@ -179,7 +179,7 @@ test('重复、缺项、错误 token、空详情、非法数字和图片只写�
   )
 })
 
-test('原站不可见的旧占位记录仍用可用元数据回填，标题、积分和旧版 ID 保持不变', async t => {
+test('原站不可见的旧占位记录仍用可用元数据回填，标题和旧版 ID 保持不变', async t => {
   const sample = {
     current_gid: 99,
     category: 'Doujinshi',
@@ -207,7 +207,7 @@ test('原站不可见的旧占位记录仍用可用元数据回填，标题、�
         { headers: { 'Content-Type': 'text/html' } },
       ),
   )
-  db.exec(`UPDATE galleries SET gallery_name='Original', gallery_length=-1, published_time='unavailable', points=5000, uploader='unavailable', preview_url='unavailable', torrents_url='unavailable', updated_at='2026-04-01';
+  db.exec(`UPDATE galleries SET gallery_name='Original', gallery_length=-1, published_time='unavailable', uploader='unavailable', preview_url='unavailable', torrents_url='unavailable', updated_at='2026-04-01';
     UPDATE galleries SET tags='a:old',tags_zh='a:旧',preview_url='https://ehgt.org/old.webp',uploader='Old',published_time='2026-02-04 12:54' WHERE gallery_id=3`)
   const translate = t.mock.method(
     env.KV,
@@ -226,7 +226,6 @@ test('原站不可见的旧占位记录仍用可用元数据回填，标题、�
         gallery_id: id,
         gallery_url: urlFor(id) + (id === 1 ? '/' : ''),
         gallery_name: 'Original',
-        points: 5000,
         gallery_type: 'Doujinshi',
         gallery_length: 38,
         published_time: '2026-12-16 14:24',
@@ -508,8 +507,9 @@ for (const { scenario, checked, title, preview } of [
   })
 }
 
-test('榜单与 gdata 先后写入互不覆盖，跨日仍保留下架画廊的完整标签、译文和各期积分', async t => {
-  const { db, env, row } = setupApi(t, 1, () =>
+// 同一套写入流程覆盖生产保留旧列和以后删列两种情况。
+async function checkGalleryWrites(t, withLegacyPoints) {
+  const { db, env, row } = setupApi(t, 0, () =>
     Response.json({
       gmetadata: [
         metadata(1, {
@@ -521,15 +521,17 @@ test('榜单与 gdata 先后写入互不覆盖，跨日仍保留下架画廊的�
       ],
     }),
   )
+  if (withLegacyPoints) db.exec('ALTER TABLE galleries ADD COLUMN points INTEGER')
+  const prepare = t.mock.method(env.DB, 'prepare')
   env.KV.get = async () =>
     new Map([
       ['a:old', '历史'],
       ['t:no prefix', '临时'],
       ['a:new', '新'],
     ])
-  const ingest = async (period, points) => {
+  const ingest = async (period, points, title = 'First') => {
     const html = `<table><tr><td><p>#1</p><p>${points}</p></td><td></td>
-      <td><img alt="First"><div onclick="popup('gid=1')"></div></td>
+      <td><img alt="${title}"><div onclick="popup('gid=1')"></div></td>
       <td><a href="${urlFor(1)}"></a><div></div><div><div title="artist:new">new</div></div></td><td></td></tr></table>`
     await ingestSample(
       db,
@@ -540,8 +542,16 @@ test('榜单与 gdata 先后写入互不覆盖，跨日仍保留下架画廊的�
   await ingest('day', '0')
   assert.equal(row(1).tags_zh, 'a:新')
   assert.equal(row(1).updated_at, null)
+  if (withLegacyPoints) {
+    assert.equal(row(1).points, null)
+    db.exec('UPDATE galleries SET points=5000 WHERE gallery_id=1')
+  }
+  await ingest('year', '111', 'Updated')
+  assert.equal(row(1).gallery_name, 'Updated')
   await handleUpdateGallery(env)
   const detail = row(1)
+  assert.equal(detail.gallery_name, 'Updated')
+  if (withLegacyPoints) assert.equal(detail.points, 5000)
   assert.equal(detail.tags, 'a:old, t:no prefix')
   assert.equal(detail.tags_zh, 'a:历史, t:临时')
   assert.equal(detail.published_time, '2026-12-16 14:24')
@@ -550,6 +560,9 @@ test('榜单与 gdata 先后写入互不覆盖，跨日仍保留下架画廊的�
   t.mock.timers.tick(86400000)
   await ingest('day', '37')
   assert.deepEqual(row(1), detail)
+  const inserts = prepare.mock.calls.map(call => call.arguments[0]).filter(sql => /insert into "galleries"/i.test(sql))
+  assert.equal(inserts.length, 4)
+  for (const sql of inserts) assert.doesNotMatch(sql, /\bpoints\b/i)
   assert.deepEqual(
     db
       .prepare('SELECT list_date,period_type,rank,points FROM toplist_items_2026 ORDER BY list_date,period_type')
@@ -558,7 +571,13 @@ test('榜单与 gdata 先后写入互不覆盖，跨日仍保留下架画廊的�
     [
       ['2026-06-15', 'day', 1, 0],
       ['2026-06-15', 'month', 1, 9876],
+      ['2026-06-15', 'year', 1, 111],
       ['2026-06-16', 'day', 1, 37],
     ],
   )
-})
+}
+
+for (const withLegacyPoints of [false, true]) {
+  test(`画廊表${withLegacyPoints ? '有' : '无'}旧积分列时，榜单补写保留下架详情、译文和各期积分`, t =>
+    checkGalleryWrites(t, withLegacyPoints))
+}

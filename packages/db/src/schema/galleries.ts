@@ -11,7 +11,6 @@ export const galleriesTable = sqliteTable('galleries', {
   published_time: text(),
   uploader: text(),
   gallery_length: int(),
-  points: int(),
   rating: real(),
   torrents_url: text(),
   preview_url: text(),
