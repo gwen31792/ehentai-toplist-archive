@@ -1,8 +1,6 @@
-# 榜单爬虫何时会重复更新 `galleries`
+# 榜单爬虫如何跳过 `galleries` 的重复更新
 
-**结论（2026-12-21）**　同一个画廊在首次详情检查前再次上榜，即使榜单带来的资料与库中完全相同，爬虫仍可能对原行执行一次 `UPDATE`。本地已复现。生产发生次数和额外开销尚未量化。本次仅记录问题，未修改写入逻辑。
-
-这次更新不会新增第二条画廊记录，也不会把榜单积分写回 `galleries.points`。同一画廊出现在不同榜单时，各榜的名次和积分都必须分别保存。
+**2026-12-22 已在本地实现并离线验证。** 同一画廊再次上榜时，只有 `updated_at IS NULL` 且合并后至少一个字段发生变化，榜单任务才会更新画廊资料。新画廊照常插入。各榜的名次、当期积分和抓取进度单独保存。
 
 ## 一个跨榜例子
 
@@ -11,76 +9,50 @@
 | 时刻 | 年度排名表 | `galleries` |
 | --- | --- | --- |
 | 09:20 月榜 | 保存月榜名次和积分 | 首次插入，`updated_at` 为空 |
-| 09:35 年榜 | 保存年榜名次和积分 | 命中同一主键，仍执行更新，更新前后所有字段相同 |
+| 09:35 年榜 | 保存年榜名次和积分 | 合并后资料相同，跳过更新 |
 | 10:15 以后，假设详情任务已写入检查日期 | 已有排名不变 | 此后再上榜，榜单摘要不能覆盖已有资料 |
 
-可以省掉的是第二行的画廊资料更新。若第二次带回了之前缺失的有效预览图地址，就应该补写。某页只抓到部分有效排名，重试时再次处理这些画廊，也可能遇到同样的情况。
+若年榜带回了之前缺失的有效预览图地址，仍会补写。某页只抓到部分有效排名，重试时再次处理这些画廊，也沿用同一规则。
 
-## 为什么现有条件没拦住
+## 如何判断资料变化
 
-1. [`preparePage`](../apps/crawler/src/toplist-storage.ts#L113) 先校验排名，把通过校验的 ID 对应的画廊资料交给 `storeToplistGalleries`。同一画廊跨榜出现是合法的。
-2. [`storeToplistGalleries`](../apps/crawler/src/crawl-toplist.ts#L193) 处理标签翻译，再为每个候选画廊生成一条 UPSERT，每 10 条一批。遇到同一 `gallery_id` 时，[更新条件](../apps/crawler/src/crawl-toplist.ts#L228)只检查 `galleries.updated_at IS NULL`，没有比较执行赋值后各字段是否会变化。
-3. [`commitPage`](../apps/crawler/src/toplist-storage.ts#L125) 单独将排名、当期积分和调度进度一起提交。画廊资料没有变化时，这一步仍须正常执行。
+[`preparePage`](../apps/crawler/src/toplist-storage.ts#L113) 先校验排名，再将对应的画廊资料交给 [`storeToplistGalleries`](../apps/crawler/src/crawl-toplist.ts#L193)，每个画廊一条 UPSERT，每 10 条一批。[`commitPage`](../apps/crawler/src/toplist-storage.ts#L126) 单独提交排名、当期积分和调度进度，不把积分写回 `galleries.points`。
 
-`updated_at` 记录的是[详情检查日期](gallery-detail-backfill.md)。整组请求失败时它可能继续为空。整组响应有效但单条详情不可用时，[详情任务](../apps/crawler/src/update-gallery.ts#L43)也可能只写入检查日期。不能通过提前填入该日期来阻止重复更新，否则会改变首查资格。
+日榜、月榜、年榜和总榜共用同一条写入规则。旧实现只检查 `updated_at IS NULL`，资料完全相同时也会执行更新。现在，UPSERT 的 `SET` 和[更新条件](../apps/crawler/src/crawl-toplist.ts#L244)共用同一组字段和合并表达式。缺省字段跳过，其余字段用 `IS NOT` 比较最终值与库中旧值，再用 `OR` 连接。这样既能识别从 `NULL` 补到有效值的变化，也能跳过合并后没有变化的资料。
 
-## 已验证的范围
+[发布时间](../apps/crawler/src/utils.ts#L31)只提供日期时，保留同一天已知的时分。缺图占位值 `unavailable` 不覆盖有效图片。标签原文和顺序未变时，未命中 KV 的标签[沿用已有译文](../apps/crawler/src/crawl-toplist.ts#L231)。部分标签命中 KV 时，仍按原规则批量读取旧译文。比较本身不增加查询。
 
-下表来自真实爬虫写入函数和内存 SQLite。每次只传一个画廊，读取 SQLite 的 `changes()` 并比较整行内容。
+`updated_at` 记录的是[详情检查日期](gallery-detail-backfill.md)。整组请求失败时它可能继续为空。整组响应有效但单条详情不可用时，[详情任务](../apps/crawler/src/update-gallery.ts#L43)也可能只写入检查日期。榜单不改这个字段，首次检查和定期复查规则不变。
 
-| 场景 | `changes()` | 实际效果 |
-| --- | ---: | --- |
-| 新画廊，标题 A | 1 | 插入一行 |
-| 未检查，再次传入标题 A | 1 | **执行了更新，整行内容未变** |
-| 未检查，标题 A 改成 B | 1 | 正常补写 |
-| 已有检查日期，传入标题 C | 0 | 提交了 UPSERT，条件拦住更新，标题仍为 B |
+## 离线验收
+
+在仓库根目录运行 `pnpm nx test crawler`。测试用[内存 SQLite](../apps/crawler/test/gallery-fixture.mjs#L11) 执行爬虫生成的 SQL，使用模拟响应，不访问原站或生产 D1。
+
+[单条写入测试](../apps/crawler/test/gallery.test.mjs#L26)每次传入一个画廊，读取 SQLite 的 `changes()` 并比较整行。优化前后用同一组输入核对，只有第二次写入的结果发生变化。
+
+| 场景 | 优化前 `changes()` | 优化后 `changes()` | 结果 |
+| --- | ---: | ---: | --- |
+| 新画廊，标题 A | 1 | 1 | 插入一行 |
+| 未检查，再次传入标题 A | 1 | **0** | 跳过更新，整行不变 |
+| 未检查，标题 A 改成 B | 1 | 1 | 正常补写 |
+| 已有检查日期，传入标题 C | 0 | 0 | 标题仍为 B |
+
+[字段合并测试](../apps/crawler/test/gallery.test.mjs#L47)验证发布时间、缺图占位和标签译文的保留规则。只补齐页数或只更新译文时仍会写入，未提供的可选字段、旧积分和 `created_at` 保持不变。
+
+### 跨榜和跨天
+
+[跨天测试](../apps/crawler/test/gallery-api.test.mjs#L454)模拟首日月榜第 3 名（100 分）、年榜第 9 名（500 分）和次日月榜第 2 名（120 分）。用临时触发器单独统计画廊更新次数，并在两天分别运行模拟详情任务，核对首查资格。
+
+**跨天后能否补写仍取决于 `updated_at`，与首次入库日期无关。** 以下三种情况都分别保存了两天的排名和积分。
+
+| 次日上榜时的状态 | 预期行为 |
+| --- | --- |
+| 首日详情请求整组失败，`updated_at` 仍为空，合并后资料相同 | 跳过画廊资料更新，保留首次详情检查资格 |
+| `updated_at` 仍为空，次日补到了原先缺失的有效预览图 | 补写预览图，`updated_at` 保持为空 |
+| 已有检查日期，包括整组响应有效但该画廊无可用详情的情况 | 即使榜单标题发生变化，也不覆盖画廊资料 |
+
+## 效果边界
+
+优化只跳过无效更新。SQL 仍会提交并执行冲突检查，D1 请求次数不变。逐字段比较也有开销，实际耗时和生产写入成本尚未测量。
 
 **不能用跨榜次数推算重复写入次数。** 2026-12-20 首日验收记录中，4,000 条排名涉及 3,635 个不同画廊。相差的 365 条是跨榜多出的排名。仅凭这些记录，无法知道每次写入时该画廊是否已有检查日期、合并后资料是否相同，或是否发生过重试。SQLite 返回 1 也不能直接换算成生产 D1 的物理写入量或费用。
-
-## 如何离线复现
-
-在已安装依赖且完成 `pnpm nx build db` 的仓库根目录执行。使用[现有测试环境](../apps/crawler/test/gallery-fixture.mjs#L11)直接调用写入函数，只提供 ID 和标题，跳过 HTML 解析。测试数据库在内存中，不访问原站或生产 D1。
-
-```sh
-(
-  cd apps/crawler || exit 1
-  node --import tsx --input-type=module <<'JS'
-import assert from 'node:assert/strict'
-import { test } from 'node:test'
-import { setup } from './test/gallery-fixture.mjs'
-import { storeToplistGalleries } from './src/crawl-toplist.ts'
-import { utcDate } from './src/toplist-plan.ts'
-
-test('同一画廊首次详情检查前后的榜单补写', async t => {
-  const { db, env } = setup(t, () => assert.fail('不应发起网络请求'))
-  const row = () => db.prepare('SELECT * FROM galleries WHERE gallery_id = 1').get()
-  async function save(name) {
-    await storeToplistGalleries(env, [{ gallery_id: 1, gallery_name: name }], utcDate())
-    return db.prepare('SELECT changes() AS n').get().n
-  }
-
-  assert.equal(await save('A'), 1)
-  const first = row()
-  assert.equal(first.updated_at, null)
-  assert.equal(first.points, null)
-
-  assert.equal(await save('A'), 1)
-  assert.deepEqual(row(), first)
-
-  assert.equal(await save('B'), 1)
-  assert.equal(row().gallery_name, 'B')
-
-  db.prepare('UPDATE galleries SET updated_at = ? WHERE gallery_id = 1').run(utcDate())
-  const checked = row()
-  assert.equal(await save('C'), 0)
-  assert.deepEqual(row(), checked)
-})
-JS
-)
-```
-
-## 后续若要优化
-
-优先保留现有 `updated_at IS NULL` 保护，在同一条 UPSERT 的更新条件中增加判断，只有至少一个字段的最终值与库中不同才更新。比较时要正确处理 `NULL`、缺省字段和合并规则，尤其是[同日发布时间精度](../apps/crawler/src/utils.ts#L31)、缺图占位值及[标签译文保留](../apps/crawler/src/crawl-toplist.ts#L238)。直接按原始输入比较会把本应保留旧值的情况误判为变化。
-
-验收时，上表第二行的 `changes()` 应从 1 变为 0，其余三行保持不变。另验证未提供的可选字段不覆盖旧值、已知积分和 `created_at` 不变、两个榜单仍分别保存名次和积分。这个改法仍会提交 SQL 并执行冲突检查，不能据此宣称减少了 D1 请求次数。

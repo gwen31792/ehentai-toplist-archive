@@ -1,6 +1,6 @@
 import { galleriesTable, type PeriodType } from '@ehentai-toplist-archive/db'
 import * as cheerio from 'cheerio'
-import { and, inArray, isNull, sql } from 'drizzle-orm'
+import { and, inArray, isNull, or, sql } from 'drizzle-orm'
 
 import { parsedGallerySchema, parsedToplistItemSchema } from './schemas'
 import { getTagTranslationMap, translateTagsWithMap } from './tag-translation'
@@ -220,37 +220,40 @@ export async function storeToplistGalleries(env: Env, galleries: GalleryItem[], 
       if (row.tags === originals.get(row.gallery_id)) previous.set(row.gallery_id, row.tags_zh)
     }
   }
-  const galleriesWithMetadata = galleries.map(gallery => ({
-    ...gallery,
-    tags_zh: translateTagsWithMap(gallery.tags ?? null, translationMap, previous.get(gallery.gallery_id)) ?? undefined,
-  }))
 
-  const galleryStatements = galleriesWithMetadata.map(gallery =>
-    db
+  const galleryStatements = galleries.map(gallery => {
+    const tagsZh =
+      translateTagsWithMap(gallery.tags ?? null, translationMap, previous.get(gallery.gallery_id)) ?? undefined
+    const set = {
+      gallery_name: gallery.gallery_name,
+      gallery_type: gallery.gallery_type,
+      tags: gallery.tags,
+      // KV 暂缺且原文未变时保留已有译文。原文变化则不能套用旧翻译。
+      tags_zh:
+        gallery.tags && tagsZh === gallery.tags
+          ? sql`CASE WHEN ${galleriesTable.tags}=excluded.tags THEN coalesce(${galleriesTable.tags_zh}, excluded.tags_zh) ELSE excluded.tags_zh END`
+          : tagsZh,
+      published_time: publishedTimeForUpdate(gallery.published_time),
+      uploader: gallery.uploader,
+      gallery_length: gallery.gallery_length,
+      torrents_url: gallery.torrents_url,
+      preview_url: gallery.preview_url === 'unavailable' ? undefined : gallery.preview_url,
+      gallery_url: gallery.gallery_url,
+    }
+    // 与 Drizzle 的 SET 一样跳过 undefined，按合并后的值比较，IS NOT 也能识别 NULL 被补齐。
+    const changes = Object.entries(set).map(([key, value]) =>
+      value === undefined ? undefined : sql`${galleriesTable[key as keyof typeof set]} IS NOT ${value}`,
+    )
+    return db
       .insert(galleriesTable)
-      .values({ ...gallery, created_at: date })
+      .values({ ...gallery, tags_zh: tagsZh, created_at: date })
       .onConflictDoUpdate({
         target: galleriesTable.gallery_id,
-        set: {
-          gallery_name: gallery.gallery_name,
-          gallery_type: gallery.gallery_type,
-          tags: gallery.tags,
-          // KV 暂缺且原文未变时保留已有译文。原文变化则不能套用旧翻译。
-          tags_zh:
-            gallery.tags && gallery.tags_zh === gallery.tags
-              ? sql`CASE WHEN ${galleriesTable.tags}=excluded.tags THEN coalesce(${galleriesTable.tags_zh}, excluded.tags_zh) ELSE excluded.tags_zh END`
-              : gallery.tags_zh,
-          published_time: publishedTimeForUpdate(gallery.published_time),
-          uploader: gallery.uploader,
-          gallery_length: gallery.gallery_length,
-          torrents_url: gallery.torrents_url,
-          preview_url: gallery.preview_url === 'unavailable' ? undefined : gallery.preview_url,
-          gallery_url: gallery.gallery_url,
-        },
+        set,
         // updated_at 非空表示详情页任务已经接管过，避免用榜单页少量 tags 降级覆盖完整数据。
-        where: isNull(galleriesTable.updated_at),
-      }),
-  )
+        setWhere: and(isNull(galleriesTable.updated_at), or(...changes)),
+      })
+  })
 
   // 分批写入以避免 D1 超时
   for (let i = 0; i < galleryStatements.length; i += GALLERY_BATCH_SIZE) {

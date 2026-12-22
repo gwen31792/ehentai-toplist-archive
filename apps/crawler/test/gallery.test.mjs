@@ -2,14 +2,71 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
-import { parseToplistHtml } from '../src/crawl-toplist.ts'
+import { parseToplistHtml, storeToplistGalleries } from '../src/crawl-toplist.ts'
 import { syncGalleryPreviewAsset } from '../src/preview-assets.ts'
 import { parsedGallerySchema } from '../src/schemas.ts'
+import { utcDate } from '../src/toplist-plan.ts'
 import { handleUpdateGallery } from '../src/update-gallery.ts'
 
 import { setup, ingestSample } from './gallery-fixture.mjs'
 
 const galleryUrl = 'https://e-hentai.org/g/101/0123456789/'
+
+// 每次只提交一条画廊 UPSERT，用 changes() 区分跳过更新和写回相同值。
+function setupGalleryWrites(t) {
+  const { db, env } = setup(t, () => assert.fail('不应发起网络请求'))
+  const row = () => db.prepare('SELECT * FROM galleries WHERE gallery_id = 101').get()
+  async function save(fields) {
+    await storeToplistGalleries(env, [{ gallery_id: 101, gallery_url: galleryUrl, ...fields }], utcDate())
+    return db.prepare('SELECT changes() AS n').get().n
+  }
+  return { db, env, row, save }
+}
+
+test('榜单插入新画廊，首次详情检查前只补写变化的资料，检查后不再覆盖', async t => {
+  const { db, env, row, save } = setupGalleryWrites(t)
+  const prepare = t.mock.method(env.DB, 'prepare')
+  assert.equal(await save({ gallery_name: 'A' }), 1)
+  const first = row()
+  assert.equal(first.created_at, '2026-06-15')
+  assert.equal(first.updated_at, null)
+  assert.equal(first.points, null)
+
+  assert.equal(await save({ gallery_name: 'A' }), 0)
+  assert.deepEqual(row(), first)
+  assert.equal(await save({ gallery_name: 'B' }), 1)
+  assert.deepEqual({ ...row() }, { ...first, gallery_name: 'B' })
+
+  db.prepare('UPDATE galleries SET updated_at = ? WHERE gallery_id = 101').run(utcDate())
+  const checked = row()
+  assert.equal(await save({ gallery_name: 'C' }), 0)
+  assert.deepEqual(row(), checked)
+  assert.equal(prepare.mock.callCount(), 4)
+})
+
+test('榜单按合并后的时间、预览图和译文判断变化，补写时保留缺省字段、旧积分和创建日期', async t => {
+  const { db, env, row, save } = setupGalleryWrites(t)
+  db.prepare(`INSERT INTO galleries (gallery_id, gallery_url, gallery_name, published_time, preview_url,
+    tags, tags_zh, uploader, points, created_at) VALUES (101, ?, 'A', '2026-06-01 12:34',
+    'https://ehgt.org/cover.webp', 'a:test', 'a:测试', 'Author', 5000, '2026-06-10')`).run(galleryUrl)
+  const first = row()
+  const summary = { gallery_name: 'A', published_time: '2026-06-01', preview_url: 'unavailable', tags: 'a:test' }
+  assert.equal(await save(summary), 0)
+  assert.deepEqual(row(), first)
+
+  // 只有页数从 NULL 变为已知，其他字段仍按原规则合并。
+  assert.equal(await save({ ...summary, gallery_length: 42 }), 1)
+  assert.deepEqual({ ...row() }, { ...first, gallery_length: 42 })
+  env.KV.get = async () => new Map([['a:test', '新译文']])
+  assert.equal(await save(summary), 1)
+  assert.deepEqual({ ...row() }, { ...first, gallery_length: 42, tags_zh: 'a:新译文' })
+  assert.equal(await save(summary), 0)
+
+  // 只有同日才能沿用时分，日期改变时不能把旧时分带过去。
+  assert.equal(await save({ ...summary, published_time: '2026-06-02' }), 1)
+  assert.equal(row().published_time, '2026-06-02')
+  assert.equal(await save({ ...summary, published_time: null }), 0)
+})
 
 test('榜单拒绝空白标题、非法详情链接和非正整数页数', () => {
   const gallery = { gallery_id: 101, gallery_name: ' Test ', gallery_url: ` ${galleryUrl} `, published_time: null }

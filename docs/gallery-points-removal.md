@@ -11,13 +11,13 @@
 
 ## 为什么暂时保留
 
-**先删列会中断写入。** [画廊解析](../apps/crawler/src/schemas.ts#L43)已排除积分，但[共享 Drizzle 表定义](../packages/db/src/schema/galleries.ts#L14)仍声明 `points`。[写入函数](../apps/crawler/src/crawl-toplist.ts#L228)调用 `.insert(galleriesTable)` 时，Drizzle 仍把 `points` 列在 INSERT 的字段清单中，值为 `NULL`。数据库在判断主键冲突前就要解析列名，因此已有画廊也会受影响。
+**先删列会中断写入。** [画廊解析](../apps/crawler/src/schemas.ts#L43)已排除积分，但[共享 Drizzle 表定义](../packages/db/src/schema/galleries.ts#L14)仍声明 `points`。[写入函数](../apps/crawler/src/crawl-toplist.ts#L248)调用 `.insert(galleriesTable)` 时，Drizzle 仍把 `points` 列在 INSERT 的字段清单中，值为 `NULL`。数据库在判断主键冲突前就要解析列名，因此已有画廊也会受影响。
 
 2026-12-21 按生产表结构做过两项离线验证。Miniflare 模拟 D1 能删除该列并保留样本行和原索引。在内存 SQLite 中删列后调用当前 `storeToplistGalleries`，新画廊插入和已有画廊再次上榜均报 `table galleries has no column named points`。这次演练没有测量生产迁移耗时。
 
 **空间收益有限。** 当日生产只读快照中，画廊共 100,998 行，旧积分非空 99,575 行。扩容后新增的 1,422 行旧积分均为空。按 [SQLite 记录格式](https://www.sqlite.org/fileformat2.html#record_format)估算，整数值占 274,123 字节，加上每行约 1 字节的类型标记，共约 0.36 MiB，占当时 172.51 MiB 数据库的 0.21%。这是字段占用估算，实际文件未必等量缩小。
 
-清理的主要价值是避免误用旧积分。删列本身不会减少榜单任务提交的 UPSERT 次数，也无法解决[资料相同时的重复更新](gallery-redundant-updates.md)。
+清理的主要价值是避免误用旧积分。删列本身不会减少榜单任务提交的 UPSERT 次数。[资料相同时跳过更新](gallery-redundant-updates.md)由 UPSERT 的更新条件控制，与删列无关。
 
 ## 以后按什么顺序处理
 

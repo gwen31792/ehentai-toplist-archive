@@ -451,6 +451,63 @@ for (const [scenario, reply] of [
   })
 }
 
+for (const { scenario, checked, title, preview } of [
+  { scenario: '首日详情请求整组失败，次日资料相同，跳过更新' },
+  { scenario: '首日详情请求整组失败，次日补到有效预览图', preview: 'https://ehgt.org/cover.webp' },
+  { scenario: '首日详情返回空数组，次日标题变化也不覆盖', checked: true, title: 'B' },
+]) {
+  test(`跨榜和跨天分别保存排名与积分，${scenario}`, async t => {
+    let html
+    const { db, env, row, requests } = setupApi(t, 0, pairs => {
+      if (!pairs) return new Response(html)
+      return checked ? Response.json({ gmetadata: [] }) : new Response(null, { status: 503 })
+    })
+    // 排名和进度提交会覆盖 changes()，用临时触发器单独统计画廊更新。
+    const updated = t.mock.fn()
+    db.function('gallery_updated', updated)
+    db.exec('CREATE TEMP TRIGGER track_update AFTER UPDATE ON galleries BEGIN SELECT gallery_updated(); END')
+    async function ingest(period, rank, points, name = 'A', src = '') {
+      html = `<table><tr><td><p>#${rank}</p><p>${points}</p></td><td></td>
+        <td><img alt="${name}" src="${src}"></td><td><a href="${urlFor(1)}"></a></td><td></td></tr></table>`
+      await ingestSample(db, env, period)
+    }
+
+    await ingest('month', 3, 100)
+    await ingest('year', 9, 500)
+    assert.equal(updated.mock.callCount(), 0)
+    await handleUpdateGallery(env)
+    const first = row(1)
+    assert.equal(first.gallery_name, 'A')
+    assert.equal(first.preview_url, 'unavailable')
+    assert.equal(first.created_at, '2026-06-15')
+    assert.equal(first.updated_at, checked ? '2026-06-15' : null)
+
+    updated.mock.resetCalls()
+    t.mock.timers.tick(86400000)
+    await ingest('month', 2, 120, title, preview)
+    assert.equal(updated.mock.callCount(), preview ? 1 : 0)
+    assert.deepEqual({ ...row(1) }, { ...first, preview_url: preview ?? first.preview_url })
+    assert.deepEqual(
+      db
+        .prepare(
+          'SELECT list_date,period_type,rank,points FROM toplist_items_2026 WHERE gallery_id=1 ORDER BY list_date,period_type',
+        )
+        .all()
+        .map(Object.values),
+      [
+        ['2026-06-15', 'month', 3, 100],
+        ['2026-06-15', 'year', 9, 500],
+        ['2026-06-16', 'month', 2, 120],
+      ],
+    )
+
+    await handleUpdateGallery(env)
+    const checks = requests.filter(r => r.body).map(r => r.body.gidlist)
+    const group = [[1, tokenFor(1)]]
+    assert.deepEqual(checks, checked ? [group] : [group, group])
+  })
+}
+
 test('榜单与 gdata 先后写入互不覆盖，跨日仍保留下架画廊的完整标签、译文和各期积分', async t => {
   const { db, env, row } = setupApi(t, 1, () =>
     Response.json({
