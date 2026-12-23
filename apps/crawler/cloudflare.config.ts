@@ -16,7 +16,7 @@ export default defineConfig({
       triggers.scheduled({ schedule: '0 1 * * *' }), // Toplist
       triggers.scheduled({ schedule: '0 13 * * 1' }), // Tags translation
       triggers.scheduled({ schedule: '15 * * * *' }), // Gallery details
-      triggers.scheduled({ schedule: '30 */3 * * *' }), // Preview assets
+      triggers.scheduled({ schedule: '0 */3 * * *' }), // Preview assets
       triggers.queue({ name: queue }),
       triggers.queue({ name: toplistQueue, maxBatchSize: 1, maxConcurrency: 1, maxRetries: 3 }),
     ],

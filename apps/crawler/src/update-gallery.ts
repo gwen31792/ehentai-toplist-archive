@@ -5,7 +5,7 @@ import { fetchGalleryUpdates, GDATA_BATCH_SIZE, type GalleryRequest, type Galler
 import { GALLERY_URL_PREFIX } from './schemas'
 import { getTagTranslationMap, translateTagsWithMap } from './tag-translation'
 import { AbortCrawlError, TemporaryBanError } from './types'
-import { delay, getDbClient, publishedTimeForUpdate, retryD1Operation } from './utils'
+import { delay, galleryBatchDeadline, getDbClient, publishedTimeForUpdate, retryD1Operation } from './utils'
 
 export const UPDATE_GALLERY_MESSAGE = 'update-gallery'
 type Db = ReturnType<typeof getDbClient>
@@ -115,15 +115,20 @@ async function saveGroup(env: Env, db: Db, updates: GalleryUpdate[]) {
 }
 
 // 每小时最多处理 100 条，分组串行请求。未发出请求的画廊不修改日期。
-export async function handleUpdateGallery(env: Env): Promise<void> {
-  const db = getDbClient(env)
+export async function handleUpdateGallery(env: Env, queuedAt = Date.now()): Promise<void> {
+  const deadline = galleryBatchDeadline(queuedAt)
   const startedAt = Date.now()
+  if (startedAt >= deadline) return
+  const db = getDbClient(env)
   const candidates = await selectCandidates(db)
   let requested = 0
   let saved = 0
   let requests = 0
   for (let start = 0; start < candidates.length; start += GDATA_BATCH_SIZE) {
+    // 候选查询、上一组写入和组间等待都可能越过 :25。已请求的组照常收尾。
+    if (Date.now() >= deadline) break
     if (requests > 0) await delay(5000)
+    if (Date.now() >= deadline) break
     const group = candidates.slice(start, start + GDATA_BATCH_SIZE)
     requested += group.length
     requests++

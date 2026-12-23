@@ -104,6 +104,10 @@ test('实际迁移模板和验收 SQL 能执行，索引列不一致则回滚本
   assert.deepEqual(errors, [])
   assert.equal(gaps.length, 1200)
   assert.equal(gaps.filter(item => item.period_type === 'day' && item.page === 19).length, 50)
+  // 新排期附带的两个分钟数不能被当成第五、第六个榜单。
+  db.exec("UPDATE toplist_crawl_runs SET plan_id='20,2,1,1,67,5'")
+  assert.deepEqual(db.prepare(checks[1]).all(), counts)
+  assert.deepEqual(db.prepare(checks[4]).all(), gaps)
   db.exec('UPDATE toplist_items_2026 SET points=0')
   assert.equal(db.prepare(checks[4]).all().length, 1199)
   assert.throws(

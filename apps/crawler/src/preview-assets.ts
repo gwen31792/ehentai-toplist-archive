@@ -3,7 +3,7 @@ import { and, eq, isNotNull, isNull, ne, or } from 'drizzle-orm'
 import { imageDimensionsFromStream } from 'image-dimensions'
 
 import { previewUrlSchema } from './schemas'
-import { cfFetch, getDbClient, retryD1Operation } from './utils'
+import { cfFetch, galleryBatchDeadline, getDbClient, retryD1Operation } from './utils'
 
 export const SYNC_PREVIEW_ASSETS_MESSAGE = 'sync-preview-assets'
 
@@ -309,23 +309,27 @@ export async function syncGalleryPreviewAsset(env: Env, input: PreviewAssetInput
 }
 
 // 独立队列入口：挑一小批待同步 gallery，以固定并发补齐缓存，并把失败限制在单条记录内。
-export async function handleSyncPreviewAssets(env: Env): Promise<PreviewAssetSyncStats> {
-  console.log('Preview asset sync task started.')
-
-  const galleries = await listGalleryPreviewAssetsToSync(env, PREVIEW_ASSET_BATCH_SIZE)
+export async function handleSyncPreviewAssets(env: Env, queuedAt = Date.now()): Promise<PreviewAssetSyncStats> {
+  const deadline = galleryBatchDeadline(queuedAt)
   const stats: PreviewAssetSyncStats = {
-    selected: galleries.length,
+    selected: 0,
     synced: 0,
     skipped: 0,
     failed: 0,
   }
+  if (Date.now() >= deadline) return stats
 
+  console.log('Preview asset sync task started.')
+  const galleries = await listGalleryPreviewAssetsToSync(env, PREVIEW_ASSET_BATCH_SIZE)
+  stats.selected = galleries.length
   if (galleries.length === 0) {
     console.log('No gallery preview assets need sync.', stats)
     return stats
   }
 
   await runWithConcurrency(galleries, PREVIEW_ASSET_CONCURRENCY, async gallery => {
+    // 截止后停止领取新图片，未探测的记录下轮仍可选中，不写入失败状态。
+    if (Date.now() >= deadline) return
     try {
       const result = await syncGalleryPreviewAsset(env, gallery)
 
@@ -365,8 +369,12 @@ export async function handleSyncPreviewAssets(env: Env): Promise<PreviewAssetSyn
 
   console.log('Preview asset sync task finished.', stats)
 
-  // 只有打满批次且本轮确实推进过时才续跑，避免一批长期失败 URL 形成高频自旋。
-  if (galleries.length === PREVIEW_ASSET_BATCH_SIZE && stats.synced + stats.failed + stats.skipped > 0) {
+  // 续跑要计入队列延迟，到期时还会在入口复查实际时间。
+  if (
+    galleries.length === PREVIEW_ASSET_BATCH_SIZE
+    && stats.synced + stats.failed + stats.skipped > 0
+    && Date.now() + PREVIEW_ASSET_REQUEUE_DELAY_SECONDS * 1000 < deadline
+  ) {
     try {
       await env.QUEUE.send(SYNC_PREVIEW_ASSETS_MESSAGE, {
         delaySeconds: PREVIEW_ASSET_REQUEUE_DELAY_SECONDS,

@@ -11,7 +11,7 @@ import {
 } from './toplist-plan'
 import { consumeToplistPage, startToplistPlan } from './toplist-queue'
 import { UPDATE_GALLERY_MESSAGE, handleUpdateGallery } from './update-gallery'
-import { delay } from './utils'
+import { delay, galleryBatchDeadline } from './utils'
 
 export default {
   async fetch(): Promise<Response> {
@@ -28,12 +28,11 @@ export default {
         await env.QUEUE.send(CRAWL_TAGS_TRANSLATION_MESSAGE)
         break
       case '15 * * * *':
-        // 每小时错开到第 15 分钟执行一次
-        await env.QUEUE.send(UPDATE_GALLERY_MESSAGE)
-        break
-      case '30 */3 * * *':
-        // 和详情页更新错开执行，独立补齐预览图尺寸缓存
-        await env.QUEUE.send(SYNC_PREVIEW_ASSETS_MESSAGE)
+      case '0 */3 * * *':
+        // Cron 本身也可能迟到。过期的工作留给下次定时扫描，避免跨小时重复入队。
+        if (Date.now() < galleryBatchDeadline(controller.scheduledTime)) {
+          await env.QUEUE.send(controller.cron === '15 * * * *' ? UPDATE_GALLERY_MESSAGE : SYNC_PREVIEW_ASSETS_MESSAGE)
+        }
         break
       default:
         // cron 表达式要和 cloudflare.config.ts 的 triggers.scheduled 同步修改，漏改会让对应任务停跑。
@@ -92,7 +91,7 @@ export default {
 
         case UPDATE_GALLERY_MESSAGE:
           try {
-            await handleUpdateGallery(env)
+            await handleUpdateGallery(env, message.timestamp.getTime())
           } catch (error) {
             console.error('Failed to process update gallery queue message.', error)
           }
@@ -100,7 +99,7 @@ export default {
 
         case SYNC_PREVIEW_ASSETS_MESSAGE:
           try {
-            await handleSyncPreviewAssets(env)
+            await handleSyncPreviewAssets(env, message.timestamp.getTime())
           } catch (error) {
             console.error('Failed to process preview asset sync queue message.', error)
           }

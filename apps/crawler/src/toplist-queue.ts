@@ -5,6 +5,7 @@ import { crawlToplistPage } from './crawl-toplist'
 import {
   BACKOFF_SECONDS,
   createPlan,
+  frozenPlan,
   nextSlot,
   type Page,
   pageMessageSchema,
@@ -12,19 +13,14 @@ import {
   RETRY_PROOF_URL,
   retryProofSchema,
   type Run,
-  SLOT_MS,
   utcDate,
 } from './toplist-plan'
 import { commitPage, loadRun, preparePage, updateRun, validateRows } from './toplist-storage'
 import { getDbClient, getFetchStub, retryD1Operation } from './utils'
 
 const activeStates = ['pending', 'queued', 'fetching', 'retry'] as const
-
-function frozenPlan(run: Run) {
-  const plan = createPlan(run.list_date, run.plan_id.split(',').map(Number))
-  if (run.plan_id !== plan[0].plan_id || !plan[run.sequence - 1]) throw new Error('Invalid toplist cursor')
-  return plan
-}
+// 补投仍要求到期后 15 分钟无进展，不能随采集间隔一起缩短。
+const RECOVERY_WAIT_MS = 15 * 60_000
 
 function delaySeconds(at: number) {
   return Math.max(1, Math.ceil((at - Date.now()) / 1000))
@@ -48,7 +44,7 @@ async function firstAllowedSlot(env: Env, page: Page) {
   )
   // 旧请求可能在 D1 写入中断后才被封存。只接受与该次认领匹配的回执。
   const backup = previous?.failure === 'expired' ? await confirmedRetry(env, previous) : undefined
-  return nextSlot(page.scheduled_at, Math.max(previous?.not_before ?? 0, backup ?? 0))
+  return nextSlot(page, Math.max(previous?.not_before ?? 0, backup ?? 0))
 }
 
 async function stop(env: Env, run: Run, failure: string, not_before = run.not_before) {
@@ -61,7 +57,7 @@ async function stop(env: Env, run: Run, failure: string, not_before = run.not_be
 // 只在首次启动、切换到新页或补投时 send。每次补投更换标识，旧副本不能启动第二条链。
 async function dispatch(env: Env, run: Run, page: Page) {
   const earliest = run.sequence === 1 ? await firstAllowedSlot(env, page) : page.scheduled_at
-  const due = nextSlot(earliest, Math.max(Date.now(), run.not_before))
+  const due = nextSlot(page, Math.max(earliest, Date.now(), run.not_before))
   if (run.list_date !== utcDate() || due >= nextMidnight(run.list_date))
     return stop(env, run, 'no_slot', Math.max(earliest, run.not_before))
   const dispatch_id = crypto.randomUUID()
@@ -109,7 +105,7 @@ export async function startToplistPlan(env: Env, time: number) {
   if (!run) throw new Error('Toplist run missing')
   if (run.status === 'fetching' || run.status === 'complete' || run.status === 'incomplete' || run.status === 'stopped')
     return
-  if (run.dispatch_id && Date.now() < run.not_before + SLOT_MS) return
+  if (run.dispatch_id && Date.now() < run.not_before + RECOVERY_WAIT_MS) return
   await dispatch(env, run, frozenPlan(run)[run.sequence - 1])
 }
 
@@ -135,7 +131,7 @@ function nextRun(run: Run, plan: Page[], outcome: Outcome, attempts: number, sta
   if (!next) return { ...advanced, status: failed_pages ? 'incomplete' : 'complete' }
   // 重试耗尽只跳过本页。下一页仍须等最后一次限流解除，再取首个可用时隙。
   const earliest = Math.max(Date.now(), started + REQUEST_GAP_MS, cooldownUntil ?? 0)
-  const due = nextSlot(next.scheduled_at, earliest)
+  const due = nextSlot(next, earliest)
   if (!Number.isSafeInteger(due) || due >= midnight) return { ...advanced, status: 'stopped', failure: 'no_slot' }
   return { ...advanced, status: 'pending', not_before: due }
 }

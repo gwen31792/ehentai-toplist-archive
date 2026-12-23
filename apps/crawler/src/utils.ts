@@ -47,6 +47,12 @@ export function delay(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
+// 详情和预览图只在原任务所在小时的前 25 分钟启动新工作，跨小时的旧消息不能重新获得时间。
+export function galleryBatchDeadline(timestamp: number) {
+  const hour = new Date(timestamp)
+  return hour.setUTCMinutes(25, 0, 0)
+}
+
 // 451 响应不会附带详细错误信息，这里通过 Cloudflare trace 接口补充请求上下文，便于定位封锁来源。
 export async function logCloudflareExecutionInfo(env: Env, response: Response): Promise<Record<string, string> | null> {
   // 只需要地区来判定是否停止，避免将请求地址、响应正文和 trace 中的 IP 写入日志。

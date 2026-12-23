@@ -4,11 +4,11 @@ SELECT list_date, plan_id, sequence, status, failed_pages, failure,
        datetime(not_before / 1000, 'unixepoch') AS due_utc
 FROM toplist_crawl_runs WHERE list_date = '{DATE}';
 
--- 四榜目标来自当日固定计划，漏抓整页或整榜不会降低目标。
+-- 只取 plan_id 前四项页数，后面的排期参数不参与目标计算。漏抓整页或整榜不会降低目标。
 WITH plan AS (
     SELECT CASE j.key WHEN 0 THEN 'day' WHEN 1 THEN 'month' WHEN 2 THEN 'year' WHEN 3 THEN 'all' END AS period_type,
            j.value * 50 AS target
-    FROM toplist_crawl_runs r, json_each('[' || r.plan_id || ']') j WHERE r.list_date = '{DATE}'
+    FROM toplist_crawl_runs r, json_each('[' || r.plan_id || ']') j WHERE r.list_date = '{DATE}' AND j.key < 4
 )
 SELECT p.*, count(t.rank) AS rows_found, count(DISTINCT t.rank) AS ranks,
        count(DISTINCT t.gallery_id) AS ids, count(t.points) AS points_found,
@@ -40,7 +40,7 @@ WHERE t.list_date = '{DATE}';
 WITH RECURSIVE plan AS (
     SELECT CASE j.key WHEN 0 THEN 'day' WHEN 1 THEN 'month' WHEN 2 THEN 'year' WHEN 3 THEN 'all' END AS period_type,
            j.value * 50 AS target
-    FROM toplist_crawl_runs r, json_each('[' || r.plan_id || ']') j WHERE r.list_date = '{DATE}'
+    FROM toplist_crawl_runs r, json_each('[' || r.plan_id || ']') j WHERE r.list_date = '{DATE}' AND j.key < 4
 ), slots(period_type, rank, target) AS (
     SELECT period_type, 1, target FROM plan
     UNION ALL SELECT period_type, rank + 1, target FROM slots WHERE rank < target

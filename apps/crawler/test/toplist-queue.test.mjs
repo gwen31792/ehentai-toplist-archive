@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { parsePoints, parseToplistHtml } from '../src/crawl-toplist.ts'
 import worker, { FetchProxy } from '../src/index.ts'
-import { createPlan, nextSlot, RETRY_PROOF_URL, SLOT_MS, TOPLIST_QUEUE_NAME } from '../src/toplist-plan.ts'
+import { createPlan, nextSlot, RETRY_PROOF_URL, TOPLIST_QUEUE_NAME } from '../src/toplist-plan.ts'
 
 import { setup } from './gallery-fixture.mjs'
 
@@ -155,8 +155,8 @@ test('严格解析整数字符串，缩减深度后逐轮连续编号，时隙�
     [1, 2, 3, 4, 5, 6, 7],
   )
   assert.throws(() => createPlan(date, [21, 1, 1, 1]))
-  assert.equal(nextSlot(at(16, 5), at(16, 12)), at(16, 20))
-  assert.equal(nextSlot(at(16, 5), at(16, 5)), at(16, 5))
+  assert.equal(nextSlot(plan[0], at(1, 13)), at(1, 17))
+  assert.equal(nextSlot(plan[0], at(1, 7)), at(1, 7))
 })
 
 for (const scenario of ['正常', '第 60 项重试', '第 60 项延误']) {
@@ -169,8 +169,8 @@ for (const scenario of ['正常', '第 60 项重试', '第 60 项延误']) {
     })
     assert.equal(f.requests.length, 0)
     assert.equal(f.deliveries.length, 1)
-    assert.equal(f.deliveries[0].delaySeconds, 300)
-    assert.equal(f.run().plan_id, '20,20,20,20')
+    assert.equal(f.deliveries[0].delaySeconds, 420)
+    assert.equal(f.run().plan_id, '20,20,20,20,67,5')
     assert.equal(f.run().sequence, 1)
     assert.equal(f.db.prepare('SELECT count(*) AS n FROM toplist_crawl_runs').get().n, 1)
     await f.scheduled()
@@ -179,8 +179,8 @@ for (const scenario of ['正常', '第 60 项重试', '第 60 项延误']) {
       const item = f.deliveries.shift()
       const page = Math.floor(i / 4),
         period = periods[i % 4]
-      const planned = at(1, 5) + i * SLOT_MS
-      assert.equal(item.time, planned + (late && i >= 60 ? SLOT_MS : 0))
+      const planned = at(1, 7 + i * 5)
+      assert.equal(item.time, planned + (late && i >= 60 ? 5 * 60_000 : 0))
       assert.equal(item.body.list_date, date)
       assert.equal(item.body.page, page)
       assert.equal(item.body.period_type, period)
@@ -193,18 +193,18 @@ for (const scenario of ['正常', '第 60 项重试', '第 60 项延误']) {
       assert.equal(request.init.redirect, 'manual')
       if (retry && i === 59) {
         const again = f.deliveries.shift()
-        assert.equal(again.time, at(15, 51))
+        assert.equal(again.time, at(6, 3))
         assert.equal(again.body, item.body)
         assert.equal(again.attempts, 2)
         assert.equal(f.run().sequence, 60)
-        assert.equal(await f.consume(again, late ? at(16, 12) : again.time), 1)
+        assert.equal(await f.consume(again, late ? at(6, 9) : again.time), 1)
         assert.equal(f.requests.at(-1).url, request.url)
       }
       assert.equal(f.run().sequence, i + 2)
       assert.equal(f.run().status, i < 79 ? 'queued' : 'complete')
       assert.equal(f.run().failed_pages, 0)
       assert.equal(f.deliveries.length, i < 79 ? 1 : 0)
-      if (i === 59 && !retry) assert.equal(f.deliveries[0].delaySeconds, 892)
+      if (i === 59 && !retry) assert.equal(f.deliveries[0].delaySeconds, 292)
       for (const rank of [page * 50 + 1, page * 50 + 50]) {
         const g = f.db.prepare('SELECT * FROM galleries WHERE gallery_id=?').get(rank)
         assert.deepEqual(
@@ -221,6 +221,7 @@ for (const scenario of ['正常', '第 60 项重试', '第 60 项延误']) {
     }
     assert.equal(f.requests.length, retry ? 81 : 80)
     assert.equal(new Set(f.requests.map(r => r.url)).size, 80)
+    assert.equal(f.requests.at(-1).time, late ? at(7, 47) : at(7, 42))
     assert.equal(f.count(), 4000)
     const rankBatches = f.batches.filter(b => b[0][0].includes('insert into "toplist_items_'))
     assert.equal(rankBatches.length, 80)
@@ -357,7 +358,7 @@ for (const [n, status, body = '<h1>Forbidden</h1>'] of [
     else {
       assert.equal(f.run().status, 'queued')
       assert.equal(f.deliveries[0].body.period_type, 'month')
-      assert.equal(f.deliveries[0].time, p.scheduled_at + 2 * SLOT_MS)
+      assert.equal(f.deliveries[0].time, p.scheduled_at + 25 * 60_000)
     }
   })
 }
@@ -407,11 +408,11 @@ test('提交后发送下一页失败或发送后记账失败，重投只补发�
   f.db.exec(
     "CREATE TRIGGER fail_ack BEFORE UPDATE OF status ON toplist_crawl_runs WHEN NEW.status='queued' BEGIN SELECT RAISE(ABORT,'interrupted'); END",
   )
-  assert.equal(await f.consume(first, at(1, 6), ['retry', 60]), 0)
+  assert.equal(await f.consume(first, at(1, 8), ['retry', 60]), 0)
   assert.ok(f.errors.mock.calls.some(c => c.arguments[1]?.sent === true))
   f.db.exec('DROP TRIGGER fail_ack')
-  assert.equal(await f.consume(first, at(1, 7)), 0)
-  assert.equal(await f.consume(first, at(1, 8)), 0)
+  assert.equal(await f.consume(first, at(1, 9)), 0)
+  assert.equal(await f.consume(first, at(1, 10)), 0)
   assert.equal(f.deliveries.length, 2)
   assert.equal(f.run().status, 'queued')
   assert.notEqual(f.deliveries[0].body.dispatch_id, f.deliveries[1].body.dispatch_id)
@@ -428,33 +429,33 @@ test('临时封禁和 429 遵守秒数或 HTTP 日期，第四次 429 后下一�
     if (i === 1) return new Response('This IP address has been temporarily banned')
     if (i === 2) return limited()
     if (i > 4) return
-    const until = i === 3 ? at(6, 5) : at(8, 6)
+    const until = i === 3 ? at(6, 7) : at(8, 8)
     return new Response('', { status: 429, headers: { 'Retry-After': new Date(until).toUTCString() } })
   })
   const first = f.deliveries.shift()
   await f.consume(first, first.time, 'retry')
-  assert.equal(f.deliveries[0].time, at(2, 5))
+  assert.equal(f.deliveries[0].time, at(2, 7))
   assert.equal(await f.consume(first, at(1, 20)), 0)
   assert.equal(await f.consume({ body: { ...first.body, period_type: 'month' } }, at(1, 20)), 0)
-  assert.equal(await f.consume(f.deliveries[0], at(1, 30), ['retry', 2100]), 0)
+  assert.equal(await f.consume(f.deliveries[0], at(1, 30), ['retry', 2220]), 0)
   await f.consume(undefined, undefined, 'retry')
-  assert.equal(f.deliveries[0].time, at(4, 5))
+  assert.equal(f.deliveries[0].time, at(4, 7))
   await f.consume(undefined, undefined, 'retry')
-  assert.equal(f.deliveries[0].time, at(6, 5))
+  assert.equal(f.deliveries[0].time, at(6, 7))
   await f.consume()
   assert.equal(f.requests.length, 4)
   assert.deepEqual([f.run().status, f.run().sequence, f.run().failed_pages], ['queued', 2, 1])
-  assert.equal(f.run().not_before, at(8, 20))
+  assert.equal(f.run().not_before, at(8, 12))
   assert.equal(f.deliveries.length, 1)
   assert.equal(f.deliveries[0].body.period_type, 'month')
-  assert.equal(f.deliveries[0].time, at(8, 20))
+  assert.equal(f.deliveries[0].time, at(8, 12))
   assert.equal(await f.consume(first, at(7)), 0)
-  assert.equal(await f.consume(f.deliveries[0], at(8, 5), ['retry', 900]), 0)
+  assert.equal(await f.consume(f.deliveries[0], at(8, 7), ['retry', 300]), 0)
   assert.equal(await f.consume(), 1)
-  assert.equal(f.requests[4].time, at(8, 20))
+  assert.equal(f.requests[4].time, at(8, 12))
   assert.equal(f.run().sequence, 3)
   assert.equal(f.run().failed_pages, 1)
-  assert.equal(f.deliveries[0].time, at(8, 35))
+  assert.equal(f.deliveries[0].time, at(8, 17))
 })
 
 test('连续四次临时封禁只跳过当页，下一页按最后一次封禁冷却一小时', async t => {
@@ -462,14 +463,14 @@ test('连续四次临时封禁只跳过当页，下一页按最后一次封禁�
   for (const hour of [2, 3, 4]) {
     await f.consume(undefined, undefined, 'retry')
     assert.equal(f.run().failure, 'temporary_ban')
-    assert.equal(f.deliveries[0].time, at(hour, 5))
+    assert.equal(f.deliveries[0].time, at(hour, 7))
   }
   await f.consume()
   assert.equal(f.requests.length, 4)
   assert.deepEqual([f.run().status, f.run().sequence, f.run().failed_pages], ['queued', 2, 1])
   assert.equal(f.deliveries.length, 1)
   assert.equal(f.deliveries[0].body.period_type, 'month')
-  assert.equal(f.deliveries[0].time, at(5, 5))
+  assert.equal(f.deliveries[0].time, at(5, 7))
 })
 
 test('429 冷却超出当日时停止，已有数据和缺页可核对', async t => {
@@ -533,11 +534,11 @@ for (const [scenario, sequence, attempts, status] of [
     f.tick(at(25))
     await f.scheduled()
     const next = f.deliveries.shift()
-    assert.equal(next.time, until)
+    assert.equal(next.time, at(26, 52))
     assert.equal(next.body.list_date, '2026-06-16')
     assert.equal(next.body.period_type, 'day')
     assert.equal(next.body.page, 0)
-    assert.equal(await f.consume(next, until - 1000, ['retry', 1]), 0)
+    assert.equal(await f.consume(next, next.time - 1000, ['retry', 1]), 0)
     assert.equal(await f.consume(next), 1)
     assert.equal(f.count(), 50)
     assert.equal(f.db.prepare('SELECT DISTINCT list_date FROM toplist_items_2026').get().list_date, '2026-06-16')
@@ -560,7 +561,7 @@ test('临时封禁可覆盖整个次日，隔日启动和人工恢复都向上�
   await f.scheduled()
   assert.equal(f.requests.length, 1)
   assert.equal(f.deliveries.length, 1)
-  assert.equal(f.deliveries[0].time, at(51, 5))
+  assert.equal(f.deliveries[0].time, at(50, 52))
 })
 
 test('午夜人工启动已发出新榜消息，旧请求随后返回 429 时仍需重新核对冷却', async t => {
@@ -573,10 +574,10 @@ test('午夜人工启动已发出新榜消息，旧请求随后返回 429 时仍
   })
   await f.consume(undefined, at(23, 59, 59))
   assert.equal(f.run().status, 'stopped')
-  assert.equal(f.deliveries[0].time, at(25, 5))
+  assert.equal(f.deliveries[0].time, at(25, 7))
   assert.equal(await f.consume(undefined, undefined, 'retry'), 0)
-  assert.equal(f.deliveries[0].time, at(27, 5))
-  assert.equal(f.run('2026-06-16').not_before, at(27, 5))
+  assert.equal(f.deliveries[0].time, at(27, 2))
+  assert.equal(f.run('2026-06-16').not_before, at(27, 2))
   assert.equal(await f.consume(), 1)
   assert.equal(f.count(), 50)
 })
@@ -603,7 +604,7 @@ test('旧消息按原日期幂等启动，其他任务仍入原队列，提前�
   assert.ok(legacy.every(message => message.actions.join() === 'ack'))
   assert.equal(f.deliveries.length, 1)
   const first = f.deliveries.shift()
-  assert.equal(await f.consume(first, at(1), ['retry', 300]), 0)
+  assert.equal(await f.consume(first, at(1), ['retry', 420]), 0)
   for (const invalid of [
     { page: 20 },
     { page: -1 },
@@ -615,9 +616,9 @@ test('旧消息按原日期幂等启动，其他任务仍入原队列，提前�
     { cookie: 'invalid' },
     { html: 'invalid' },
   ]) {
-    assert.equal(await f.consume({ body: { ...first.body, ...invalid } }, at(1, 5)), 0)
+    assert.equal(await f.consume({ body: { ...first.body, ...invalid } }, at(1, 7)), 0)
   }
-  for (const cron of ['15 * * * *', '30 */3 * * *', '0 13 * * 1']) await f.scheduled(cron)
+  for (const cron of ['15 * * * *', '0 */3 * * *', '0 13 * * 1']) await f.scheduled(cron)
   assert.deepEqual(f.other, ['update-gallery', 'sync-preview-assets', 'crawl-tags-translation'])
   assert.equal(await f.consume(first, at(24)), 0)
   assert.equal(f.run().failure, 'expired')
@@ -639,7 +640,7 @@ test('异常批量投递也只抓一页，队列丢消息后同日从未完成�
   f.tick(at(1, 36))
   await f.scheduled()
   assert.equal(f.deliveries[0].body.period_type, 'month')
-  assert.equal(f.deliveries[0].time, at(1, 50))
+  assert.equal(f.deliveries[0].time, at(1, 37))
   await f.consume()
   assert.equal(f.requests.length, 2)
 })
@@ -693,6 +694,33 @@ test('沿用 D1 冻结的缩减计划，拒绝未安排的页和已完成消息'
   assert.equal(await f.consume(first, at(4)), 0)
 })
 
+test('发布前已入队的第 60 页迟到后仍按原 15 分钟排期推进，次日才切换到 5 分钟', async t => {
+  const f = await fixture(t, undefined, false)
+  const dispatch_id = crypto.randomUUID()
+  const plan_id = '20,20,20,20'
+  f.db
+    .prepare(`INSERT INTO toplist_crawl_runs(list_date,plan_id,sequence,not_before,status,dispatch_id)
+      VALUES(?,?,60,?,'queued',?)`)
+    .run(date, plan_id, at(15, 50), dispatch_id)
+  f.tick(at(15, 49))
+  await f.scheduled()
+  assert.equal(f.deliveries.length, 0)
+
+  // 第 61 项原定 16:05，错过后应顺延至 16:20。
+  const body = { version: 2, list_date: date, period_type: 'all', page: 14, plan_id, dispatch_id }
+  assert.equal(await f.consume({ body }, at(16, 8)), 1)
+  assert.equal(f.deliveries[0].time, at(16, 20))
+  assert.equal(f.deliveries[0].body.plan_id, plan_id)
+  await f.consume()
+  assert.equal(f.deliveries.shift().time, at(16, 35))
+
+  f.tick(at(25))
+  await f.scheduled()
+  assert.equal(f.deliveries[0].time, at(25, 7))
+  await f.consume()
+  assert.equal(f.deliveries[0].time, at(25, 12))
+})
+
 test('请求和读取正文使用同一个 30 秒超时，超时只重投当前页', async t => {
   const controller = new AbortController()
   const timeout = t.mock.method(AbortSignal, 'timeout', () => controller.signal)
@@ -740,7 +768,7 @@ test('在元旦按 scheduledTime 归档到新分区，不允许去年遗留消�
   await f.scheduled('0 1 * * *', start - 86400000)
   assert.equal(f.deliveries.length, 0)
   await f.scheduled('0 1 * * *', start)
-  assert.equal(f.deliveries[0].delaySeconds, 290)
+  assert.equal(f.deliveries[0].delaySeconds, 410)
   await f.consume()
   assert.equal(f.count(), 0)
   assert.equal(f.db.prepare("SELECT count(*) AS n FROM toplist_items_2027 WHERE list_date='2027-01-01'").get().n, 50)
@@ -748,8 +776,8 @@ test('在元旦按 scheduledTime 归档到新分区，不允许去年遗留消�
 
 test('下一次计划时刻不足五秒时顺延，D1 写入前跨 UTC 零点则放弃排名', async t => {
   const f = await fixture(t)
-  await f.consume(undefined, at(1, 19, 58))
-  assert.equal(f.deliveries[0].time, at(1, 35))
+  await f.consume(undefined, at(1, 11, 58))
+  assert.equal(f.deliveries[0].time, at(1, 17))
   f.env.KV.get = async () => {
     f.tick(at(24))
     return new Map()
@@ -780,13 +808,13 @@ test('并发 Cron 和旧队列只启动一次，迟到的恢复不能回退序�
     entered()
     await gate
   }
-  f.tick(at(1, 21))
+  f.tick(at(1, 23))
   const recovery = legacy()
   await sending
   f.env.TOPLIST_QUEUE.send = send
   const recovered = f.deliveries.shift()
   assert.notEqual(recovered.body.dispatch_id, first.body.dispatch_id)
-  assert.equal(await f.consume(first, at(1, 22)), 0)
+  assert.equal(await f.consume(first, at(1, 24)), 0)
   // 发送已成功但旧任务还在等待返回。合法的新消息可能已到达并完成。
   assert.equal(await f.consume(recovered), 1)
   release()
@@ -832,7 +860,7 @@ test('消费者读到 pending 后发送方先记为 queued，同一投递仍能�
     await claiming
     assert.equal(f.run().status, 'pending')
   }
-  f.tick(at(1, 5))
+  f.tick(at(1, 7))
   await f.scheduled('0 1 * * *', at(1))
   assert.equal(f.run().status, 'queued')
   release()
@@ -891,15 +919,15 @@ test('认领已提交但回包超时且随后读取失败，第二次投递前 D
   assert.equal(await f.consume(undefined, undefined, 'retry'), 0)
   assert.equal(restore(), 1)
   assert.equal(f.run().status, 'fetching')
-  assert.equal(f.deliveries[0].time, at(1, 6))
+  assert.equal(f.deliveries[0].time, at(1, 8))
   assert.equal(await f.consume(), 1)
-  assert.equal(f.requests[0].time, at(1, 6))
+  assert.equal(f.requests[0].time, at(1, 8))
   assert.deepEqual([f.run().status, f.run().sequence], ['queued', 2])
   assert.equal(f.deliveries.length, 1)
-  assert.equal(f.deliveries[0].time, at(1, 20))
+  assert.equal(f.deliveries[0].time, at(1, 12))
 })
 
-test('连续四次读取失败耗尽投递，queued 仍需同日人工补投', async t => {
+test('连续四次读取失败耗尽投递，5 分钟排期仍须到期满 15 分钟才可补投', async t => {
   const f = await fixture(t)
   const first = f.deliveries.shift()
   const prepare = f.env.DB.prepare
@@ -907,22 +935,25 @@ test('连续四次读取失败耗尽投递，queued 仍需同日人工补投', a
     throw new Error('read unavailable')
   }
   for (let attempts = 1; attempts <= 4; attempts++) {
-    assert.equal(await f.consume({ ...first, attempts }, at(1, 4 + attempts), ['retry', 60]), 0)
+    assert.equal(await f.consume({ ...first, attempts }, at(1, 6 + attempts), ['retry', 60]), 0)
   }
   f.env.DB.prepare = prepare
   assert.equal(f.errors.mock.calls.filter(c => c.arguments[0].includes('budget exhausted')).length, 1)
   assert.equal(f.errors.mock.calls.filter(c => c.arguments[0].includes('read failed before request')).length, 4)
   assert.deepEqual([f.run().status, f.run().sequence], ['queued', 1])
   assert.equal(f.deliveries.length, 0)
-  f.tick(at(1, 21))
+  f.tick(at(1, 21, 59))
+  await f.scheduled()
+  assert.equal(f.deliveries.length, 0)
+  f.tick(at(1, 22))
   await f.scheduled()
   assert.equal(f.deliveries.length, 1)
-  assert.equal(f.deliveries[0].time, at(1, 35))
+  assert.equal(f.deliveries[0].time, at(1, 22))
   assert.notEqual(f.deliveries[0].body.dispatch_id, first.body.dispatch_id)
-  assert.equal(await f.consume(first, at(1, 34)), 0)
+  assert.equal(await f.consume(first, at(1, 22)), 0)
   assert.equal(await f.consume(), 1)
   assert.equal(f.run().sequence, 2)
-  assert.equal(f.deliveries[0].time, at(1, 50))
+  assert.equal(f.deliveries[0].time, at(1, 27))
 })
 
 test('只按 Queue 的 attempts 退避，提前送达的旧副本不触发新链', async t => {
@@ -931,8 +962,8 @@ test('只按 Queue 的 attempts 退避，提前送达的旧副本不触发新链
   assert.equal(Object.hasOwn(first.body, 'attempt'), false)
   await f.consume({ ...first, attempts: 2 }, first.time, 'retry')
   assert.equal(f.deliveries[0].delaySeconds, 300)
-  assert.equal(f.run().not_before, at(1, 10))
-  assert.equal(await f.consume(first, at(1, 6)), 0)
+  assert.equal(f.run().not_before, at(1, 12))
+  assert.equal(await f.consume(first, at(1, 8)), 0)
   assert.equal(f.deliveries.length, 1)
   await f.consume(undefined, undefined, 'retry')
   assert.equal(f.deliveries[0].delaySeconds, 900)
@@ -959,9 +990,9 @@ for (const [status, delay] of [
     const first = f.deliveries.shift()
     await f.consume(first, first.time, 'retry')
     f.env.DB.batch = batch
-    f.tick(at(1, 5, 30))
+    f.tick(at(1, 7, 30))
     await f.scheduled()
-    assert.equal(await f.consume(first, at(1, 5, 31)), 0)
+    assert.equal(await f.consume(first, at(1, 7, 31)), 0)
     assert.equal(f.deliveries.length, 1)
     assert.equal(f.deliveries[0].time, first.time + delay * 1000)
     assert.equal(f.deliveries[0].attempts, 2)
@@ -971,7 +1002,7 @@ for (const [status, delay] of [
     assert.equal(f.requests[0].url, f.requests[1].url)
     assert.equal(f.run().failed_pages, 0)
     assert.equal(f.deliveries[0].body.period_type, 'month')
-    assert.equal(f.deliveries[0].time, status === 429 ? at(3, 20) : at(1, 20))
+    assert.equal(f.deliveries[0].time, status === 429 ? at(3, 12) : at(1, 12))
   })
 }
 
@@ -998,18 +1029,18 @@ test('跨日 429 遇到 D1 写入中断，次日按旧认领的代理回执顺�
   f.tick(at(25))
   await f.scheduled()
   assert.equal(f.run().failure, 'expired')
-  assert.equal(f.deliveries[0].time, at(26, 50))
+  assert.equal(f.deliveries[0].time, at(26, 52))
   assert.equal(await f.consume(old, at(25, 1)), 0)
   assert.equal(await f.consume(), 1)
   assert.deepEqual(
     f.requests.map(request => request.time),
-    [at(20, 50), at(26, 50)],
+    [at(20, 50), at(26, 52)],
   )
 })
 
 for (const [status, delays, next] of [
-  [403, [60, 300, 900], at(1, 35)],
-  [429, [7200, 7200, 7200], at(9, 5)],
+  [403, [60, 300, 900], at(1, 32)],
+  [429, [7200, 7200, 7200], at(9, 7)],
 ]) {
   test(`HTTP ${status} 第四次失败没有排名待写，D1 批写不可用时仍可单独记账并续跑`, async t => {
     const f = await fixture(t, status === 429 ? limited : () => new Response('', { status }))
@@ -1054,23 +1085,23 @@ for (const status of [403, 451, 429]) {
     )
     const restore = rejectRunWrites(f)
     await f.consume(undefined, undefined, 'retry')
-    const due = status === 429 ? at(3, 5) : at(1, 6)
+    const due = status === 429 ? at(3, 7) : at(1, 8)
     assert.equal(f.run().status, 'fetching')
     assert.equal(f.run().sequence, 1)
     assert.equal(f.deliveries[0].time, due)
     restore()
-    f.tick(status === 429 ? at(1, 45) : at(1, 5, 30))
+    f.tick(status === 429 ? at(1, 45) : at(1, 7, 30))
     await f.scheduled()
     assert.equal(f.deliveries.length, 1)
     assert.equal(await f.consume(f.deliveries[0], due - 1000, ['retry', 1]), 0)
     assert.equal(await f.consume(), 1)
     assert.deepEqual(
       f.requests.map(r => r.time),
-      [at(1, 5), due],
+      [at(1, 7), due],
     )
     assert.equal(f.run().sequence, 2)
     assert.equal(f.deliveries.length, 1)
-    assert.equal(f.deliveries[0].time, status === 429 ? at(3, 20) : at(1, 20))
+    assert.equal(f.deliveries[0].time, status === 429 ? at(3, 12) : at(1, 12))
   })
 }
 
@@ -1116,8 +1147,8 @@ test('同一消息上次的回执不能放行本次限流，拒绝重复或提�
   f.db.exec('DROP TRIGGER reject_retry')
   assert.notEqual(f.run().claim_id, first.claim_id)
   assert.equal(f.run().dispatch_id, first.dispatch_id)
-  assert.equal(f.deliveries[0].time, at(3, 6))
-  assert.equal(await f.consume(f.deliveries[0], at(1, 7)), 0)
+  assert.equal(f.deliveries[0].time, at(3, 8))
+  assert.equal(await f.consume(f.deliveries[0], at(1, 9)), 0)
   assert.equal(await f.consume(), 0)
   assert.equal(f.run().failure, 'unconfirmed_response')
   assert.equal(f.requests.length, 2)
@@ -1330,7 +1361,7 @@ test('前一页请求已间隔五秒，若写库仍赶得上下个时隙就不�
   const f = await fixture(t, () => {
     t.mock.timers.tick(8000)
   })
-  await f.consume(undefined, at(1, 19, 50))
-  assert.equal(f.deliveries[0].time, at(1, 20))
+  await f.consume(undefined, at(1, 11, 50))
+  assert.equal(f.deliveries[0].time, at(1, 12))
   assert.equal(f.deliveries[0].delaySeconds, 2)
 })

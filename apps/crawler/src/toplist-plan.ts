@@ -6,8 +6,10 @@ export const TOPLIST_QUEUE_NAME = 'ehentai-toplist-archive-toplist'
 export const LEGACY_TOPLIST_MESSAGE = 'crawl-toplists'
 export const PAGE_SIZE = 50
 export const MAX_PAGES = 20
-export const SLOT_MS = 15 * 60_000
-const FIRST_SLOT_MS = 65 * 60_000
+const schedules = {
+  legacy: { firstMinute: 65, intervalMinutes: 15 },
+  current: { firstMinute: 67, intervalMinutes: 5 },
+}
 
 // 调低单榜深度仅影响下次建计划。已启动的日期始终使用 D1 中冻结的四个页数。
 const sources = {
@@ -29,7 +31,7 @@ export const pageMessageSchema = z.strictObject({
   list_date: dateStringSchema,
   period_type: periodTypeSchema,
   page: z.int().min(0).lt(MAX_PAGES),
-  plan_id: z.string().max(11),
+  plan_id: z.string().max(16),
   dispatch_id: z.uuid(),
 })
 
@@ -41,21 +43,27 @@ export function utcDate(time = Date.now()) {
   return new Date(time).toISOString().slice(0, 10)
 }
 
-// 按轮排序，缩减某榜后不留下空时隙。plan_id 顺序为 day,month,year,all。
-export function createPlan(list_date: string, depths = TOPLIST_PERIOD_TYPES.map(period => sources[period].pages)) {
+// 新计划在四榜页数后记录 UTC 零点起算的首分钟和间隔，保证中途发布不改变当日排期。
+export function createPlan(
+  list_date: string,
+  depths = TOPLIST_PERIOD_TYPES.map(period => sources[period].pages),
+  schedule: keyof typeof schedules = 'current',
+) {
   if (
     depths.length !== TOPLIST_PERIOD_TYPES.length
     || depths.some(n => !Number.isInteger(n) || n < 1 || n > MAX_PAGES)
   ) {
     throw new Error('Invalid toplist depths')
   }
-  const plan_id = depths.join(',')
-  const first = Date.parse(list_date + 'T00:00:00Z') + FIRST_SLOT_MS
+  const { firstMinute, intervalMinutes } = schedules[schedule]
+  const plan_id = schedule === 'legacy' ? depths.join(',') : [...depths, firstMinute, intervalMinutes].join(',')
+  const first = Date.parse(list_date + 'T00:00:00Z') + firstMinute * 60_000
+  const slot_ms = intervalMinutes * 60_000
   const pages = []
   for (let page = 0; page < Math.max(...depths); page++) {
     for (const [i, period_type] of TOPLIST_PERIOD_TYPES.entries()) {
       if (page >= depths[i]) continue
-      const scheduled_at: number = first + pages.length * SLOT_MS
+      const scheduled_at: number = first + pages.length * slot_ms
       pages.push({
         list_date,
         period_type,
@@ -63,13 +71,23 @@ export function createPlan(list_date: string, depths = TOPLIST_PERIOD_TYPES.map(
         plan_id,
         sequence: pages.length + 1,
         scheduled_at,
+        slot_ms,
       })
     }
   }
   return pages
 }
 
-// 只在安排新页时向上取到下一个时隙。重试沿用本页的退避时间。
-export function nextSlot(scheduledAt: number, earliest: number) {
-  return scheduledAt + Math.max(0, Math.ceil((earliest - scheduledAt) / SLOT_MS)) * SLOT_MS
+// 旧记录只有四榜页数。重新生成并比对完整标识，拒绝未支持的排期和无效游标。
+export function frozenPlan(run: Run) {
+  const fields = run.plan_id.split(',').map(Number)
+  const size = TOPLIST_PERIOD_TYPES.length
+  const plan = createPlan(run.list_date, fields.slice(0, size), fields.length === size ? 'legacy' : 'current')
+  if (run.plan_id !== plan[0].plan_id || !plan[run.sequence - 1]) throw new Error('Invalid toplist cursor')
+  return plan
+}
+
+// 只在安排新页时向上取到当日计划的下一个时隙。重试沿用本页的退避时间。
+export function nextSlot({ scheduled_at, slot_ms }: Page, earliest: number) {
+  return scheduled_at + Math.max(0, Math.ceil((earliest - scheduled_at) / slot_ms)) * slot_ms
 }

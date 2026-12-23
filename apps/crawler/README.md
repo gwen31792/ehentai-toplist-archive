@@ -29,10 +29,14 @@ pnpm --dir apps/crawler exec cf deploy --dry-run
 
 | UTC cron | 消息 | 用途 |
 | --- | --- | --- |
-| `0 1 * * *` | `TOPLIST_QUEUE` 单页消息 | 01:05 起每 15 分钟轮流抓日、月、年、总榜，默认 20 轮 |
+| `0 1 * * *` | `TOPLIST_QUEUE` 单页消息 | 01:07 起每 5 分钟轮流抓日、月、年、总榜，默认 20 轮，末页 07:42 |
 | `0 13 * * 1` | `crawl-tags-translation` | 更新标签翻译 |
 | `15 * * * *` | `update-gallery` | [画廊详情抓取与回填](../../docs/gallery-detail-backfill.md) |
-| `30 */3 * * *` | `sync-preview-assets` | 补齐预览图尺寸 |
+| `0 */3 * * *` | `sync-preview-assets` | 每 3 小时整点补齐预览图尺寸 |
+
+详情和预览图任务从每小时第 25 分钟起停止启动新批次，留出 5 分钟收尾。变更生产 D1 时尽量选择[生产数据库维护窗口](../../docs/toplist-operations.md#生产数据库维护窗口)。
+
+榜单 `plan_id` 的前四项依次是日、月、年、总榜页数。旧计划只有这四项，仍按 01:05 起每 15 分钟执行。新计划追加首个时刻距 UTC 零点的分钟数和页间隔分钟数，默认 `20,20,20,20,67,5`。发布时保留当日已建计划。回滚前确认目标版本能读取正在执行的计划。
 
 榜单由 Cloudflare Queues 在原消息上延迟重试。D1 的 `toplist_crawl_runs` 每个 UTC 归档日只保存一条调度记录，已有排名和积分用于核对实际缺口。旧队列中的 `crawl-toplists` 仅兼容同日启动或恢复。详见[四榜采集与归档规则](../../docs/toplist-operations.md)。
 
