@@ -8,7 +8,6 @@
 
 - [ ] 多月整合排行榜。
 - [ ] 推荐系统。
-- [ ] [清理画廊旧积分列 `galleries.points`](gallery-points-removal.md)。等线上版本和回滚版本都不再依赖该列后再处理。
 - [ ] 研究 [Cloudflare Agent Readiness](https://blog.cloudflare.com/agent-readiness/)。
 
 ## 图片加载优化（低优先级）
