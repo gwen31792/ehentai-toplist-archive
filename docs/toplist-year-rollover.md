@@ -81,15 +81,18 @@ PRAGMA index_info('list_date_period_rank_idx_{YEAR}');
 
 | 对象 | 应有结构 |
 | --- | --- |
-| `toplist_items_{YEAR}` | 依次为 `gallery_id INTEGER`、`rank INTEGER`、`list_date TEXT`、`period_type TEXT`、`points INTEGER`，积分允许为空 |
+| `toplist_items_{YEAR}` | 依次为 `gallery_id INTEGER NOT NULL`、`rank INTEGER NOT NULL`、`list_date TEXT NOT NULL`、`period_type TEXT NOT NULL`、`points INTEGER` |
+| 非空约束 | `PRAGMA table_info` 返回的 `notnull` 值依次为 1、1、1、1、0。未知积分保留 `NULL`，零分保留 `0` |
 | 复合主键 | 上述前四列的 `pk` 值依次为 1、2、3、4，`points` 为 0。主键索引自动生成 |
 | `list_date_period_rank_idx_{YEAR}` | 目标表上的普通联合索引，列顺序为 `list_date, period_type, rank`。无需额外创建单列索引 `list_date_idx_{YEAR}` |
 
+[SQLite 的普通复合主键允许空值](https://www.sqlite.org/lang_createtable.html#primkeyconst)，所以新分区要显式声明 `NOT NULL`。旧年份分区无需为此重建。
+
 两者都缺就先建表再建索引。表结构正确但缺索引时只补索引。两者都正确就跳过写入。**同名对象结构不符或索引挂在别的表上时先停下核对。** `IF NOT EXISTS` 会跳过同名对象，无法修正已有结构。
 
-### 在维护窗口执行缺少的语句
+### 创建新分区和索引
 
-按[生产数据库维护窗口](toplist-operations.md#生产数据库维护窗口)选择时间，优先北京时间 20:30–21:00。先只读核对最近两次计划的归档日、排期和进度，再看队列和 Worker 日志。确认榜单采集已结束，榜单、详情和预览图任务都没有待处理的重试、补投或在途写入。还有任务时换一个窗口。
+**提前创建下一年的空表和联合索引，无需等待维护窗口。** 先核对目标年份、线上排期和最近两次采集计划，确认没有任务正在或即将写入目标分区，包括重试和补投。当年的榜单、详情和预览图任务可以照常运行。[同一 D1 数据库会依次处理查询](https://developers.cloudflare.com/d1/platform/limits/#concurrency-and-throughput)，同时到达的请求可能短暂排队。
 
 ```sql
 SELECT list_date, plan_id, status, sequence, failed_pages, failure,
@@ -99,6 +102,14 @@ ORDER BY list_date DESC
 LIMIT 2;
 ```
 
+如果目标表已存在但缺少索引，先用下列查询确认是否为空。空表尚未投入使用时可直接补索引。若已有记录或已开始采集，先核对数据来源和写入进度，再按[生产数据库维护窗口](toplist-operations.md#生产数据库维护窗口)安排变更。
+
+```sql
+SELECT list_date, period_type, rank
+FROM toplist_items_{YEAR}
+LIMIT 1;
+```
+
 以下命令只把[建表模板](../packages/db/sql/create-toplist-table.sql)打印到终端。把示例年份改成目标年份，核对输出的表名和索引名后，在生产 D1 控制台逐条执行需要的 `CREATE` 语句。
 
 ```sh
@@ -106,13 +117,7 @@ YEAR=2027
 sed "s/{YEAR}/$YEAR/g" packages/db/sql/create-toplist-table.sql
 ```
 
-重新运行上面的结构查询。跨年前新建的表应为空，可用下列只读 SQL 确认。若已有记录，先核对日期和来源，保留原数据。执行超时或只成功一条时，回读结构后只补缺失项。无需迁移旧分区或运行本地 SQLite 迁移脚本。
-
-```sql
-SELECT list_date, period_type, rank
-FROM toplist_items_{YEAR}
-LIMIT 1;
-```
+重新运行结构查询，核对列类型、非空约束、主键和索引。对提前建好的空表执行上面的 `LIMIT 1` 查询，结果应为空。若查到记录，保留原数据并核对日期和来源。执行超时或只成功一条时，回读结构后只补缺失项。无需迁移旧分区或运行本地 SQLite 迁移脚本。
 
 ## 3. 按需发布
 
