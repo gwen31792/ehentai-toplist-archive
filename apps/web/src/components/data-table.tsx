@@ -16,16 +16,18 @@ import {
 import { useLocale, useTranslations } from 'next-intl'
 
 import { ClickableHoverCard } from '@/components/clickable-hover-card'
+import { GalleryLayouts } from '@/components/gallery-layouts'
 import { ImageWithSkeleton } from '@/components/image-with-skeleton'
 import { TableHeaderControls } from '@/components/table-header-controls'
-import { TablePagination } from '@/components/table-pagination'
+import { TablePagination, TableQuickPagination } from '@/components/table-pagination'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { rewriteGalleryUrlForExhentai, validGalleryUrl, validPreviewUrl, validTorrentsUrl } from '@/lib/gallery-url'
+import { getGalleryHref, validPreviewUrl, validTorrentsUrl } from '@/lib/gallery-url'
 import { hydrateTableStoreOnce, useTableStore } from '@/lib/stores/table-store'
 import { buildColumnFilters, filterTags, filterType, splitTags } from '@/lib/table-filters'
 import { type TablePreferences } from '@/lib/table-preferences'
 import { areAllAndOnlyCurrentItemsSelected, getSelectedCurrentItems } from '@/lib/table-tag-selection'
 import { QueryResponseItem } from '@/lib/types'
+import { cn } from '@/lib/utils'
 
 interface DataTableProps {
   data: QueryResponseItem[]
@@ -111,6 +113,8 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
   const setTagFilterMode = useTableStore(s => s.setTagFilterMode)
 
   // 来自全局表格偏好的持久化状态
+  const layout = useTableStore(s => s.layout)
+  const setLayout = useTableStore(s => s.setLayout)
   const pageSize = useTableStore(s => s.pageSize)
   const setPageSize = useTableStore(s => s.setPageSize)
   const columnVisibility = useTableStore(s => s.columnVisibility)
@@ -136,6 +140,7 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
   }, [initialPreferences])
 
   // 在客户端持久化状态恢复前，先使用 server 传下来的首屏偏好，避免默认列闪一下。
+  const effectiveLayout = hasHydrated ? layout : initialPreferences.layout
   const effectiveTagFilterMode = hasHydrated ? tagFilterMode : initialPreferences.tagFilterMode
   const effectivePageSize = hasHydrated ? pageSize : initialPreferences.pageSize
   const effectiveColumnVisibility = hasHydrated ? columnVisibility : initialPreferences.columnVisibility
@@ -268,10 +273,8 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
           const previewUrl = info.row.original.preview_url
           const previewWidth = info.row.original.preview_width
           const previewHeight = info.row.original.preview_height
-          const { gallery_url, gallery_id } = info.row.original
-          if (!validGalleryUrl(gallery_url, gallery_id))
-            return <CellWrapper>{info.getValue() || `ID ${gallery_id}`}</CellWrapper>
-          const galleryHref = rewriteGalleryUrlForExhentai(gallery_url, effectiveUseExhentaiGalleryLinks)
+          const galleryHref = getGalleryHref(info.row.original, effectiveUseExhentaiGalleryLinks)
+          if (!galleryHref) return <CellWrapper>{info.getValue() || `ID ${info.row.original.gallery_id}`}</CellWrapper>
 
           if (isPreviewColumnVisible || !validPreviewUrl(previewUrl)) {
             return (
@@ -434,11 +437,23 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
   // 没有存档时才禁用筛选；有存档但筛选无匹配时，用户仍需调整条件。
   const hasArchive = data.length > 0
   const filteredRowCount = table.getFilteredRowModel().rows.length
+  const isArchiveLayout = effectiveLayout === 'Archive'
+  const emptyMessage = hasArchive ? t('noMatchingGalleries') : t('noData')
+  const paginationKey = `${effectivePageSize}-${pageIndex}-${filteredRowCount}`
 
   return (
-    <div className="mx-auto mt-6 w-full max-w-[95%]">
+    <div
+      // 图文布局翻页后保留顶部翻页器，Archive 仍定位到表头。
+      ref={isArchiveLayout ? undefined : tableViewportRef}
+      className={cn(
+        'mx-auto mt-6 w-[95%]',
+        !isArchiveLayout && (effectiveLayout === 'Thumbnail' ? 'max-w-[1356px]' : 'max-w-[1180px]'),
+      )}
+    >
       <TableHeaderControls
         table={table}
+        layout={effectiveLayout}
+        onLayoutChange={setLayout}
         filtersDisabled={!hasArchive}
         columnVisibility={effectiveColumnVisibility}
         selectedTags={selectedTags}
@@ -455,83 +470,102 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
         selectedTypes={types.selected}
         extractedTypes={extractedTypes}
         onSelectedTypesChange={types.change}
-      />
+      >
+        {!isArchiveLayout && filteredRowCount > 0 && <TableQuickPagination key={paginationKey} table={table} />}
+      </TableHeaderControls>
 
-      <div ref={tableViewportRef} className="w-full overflow-x-auto">
-        <Table className="w-full" style={{ tableLayout: 'fixed' }}>
-          <TableHeader>
-            {table.getHeaderGroups().map(headerGroup => (
-              <TableRow key={headerGroup.id}>
-                {headerGroup.headers.map(header => (
-                  <TableHead
-                    key={header.id}
-                    className="relative whitespace-nowrap select-none"
-                    style={{
-                      width: header.getSize(),
-                    }}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span>
-                        {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
-                      </span>
-                      {header.column.getCanResize() && (
-                        <div
-                          onMouseDown={header.getResizeHandler()}
-                          onTouchStart={header.getResizeHandler()}
-                          className={`absolute top-0 right-0 h-full w-2 cursor-col-resize bg-transparent transition-colors hover:bg-blue-500 ${
-                            header.column.getIsResizing() ? 'bg-blue-500' : ''
-                          } z-10`}
-                          style={{
-                            userSelect: 'none',
-                            transform: 'translateX(50%)',
-                          }}
-                        />
-                      )}
-                    </div>
-                  </TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {filteredRowCount === 0 ? (
-              <TableRow className="hover:bg-transparent">
-                <TableCell
-                  colSpan={table.getVisibleLeafColumns().length}
-                  className="h-36 text-center text-lg font-medium text-zinc-800 dark:text-zinc-200"
-                >
-                  {hasArchive ? t('noMatchingGalleries') : t('noData')}
-                </TableCell>
-              </TableRow>
-            ) : (
-              table.getRowModel().rows.map(row => (
-                <TableRow key={row.id} className="dark:hover:bg-zinc-700">
-                  {row.getVisibleCells().map(cell => (
-                    <TableCell
-                      key={cell.id}
-                      className="py-2 align-top"
+      {isArchiveLayout ? (
+        <div ref={tableViewportRef} className="w-full overflow-x-auto">
+          <Table className="w-full" style={{ tableLayout: 'fixed' }}>
+            <TableHeader>
+              {table.getHeaderGroups().map(headerGroup => (
+                <TableRow key={headerGroup.id}>
+                  {headerGroup.headers.map(header => (
+                    <TableHead
+                      key={header.id}
+                      className="relative whitespace-nowrap select-none"
                       style={{
-                        width: cell.column.getSize(),
+                        width: header.getSize(),
                       }}
                     >
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </TableCell>
+                      <div className="flex items-center justify-between">
+                        <span>
+                          {header.isPlaceholder
+                            ? null
+                            : flexRender(header.column.columnDef.header, header.getContext())}
+                        </span>
+                        {header.column.getCanResize() && (
+                          <div
+                            onMouseDown={header.getResizeHandler()}
+                            onTouchStart={header.getResizeHandler()}
+                            className={`absolute top-0 right-0 h-full w-2 cursor-col-resize bg-transparent transition-colors hover:bg-blue-500 ${
+                              header.column.getIsResizing() ? 'bg-blue-500' : ''
+                            } z-10`}
+                            style={{
+                              userSelect: 'none',
+                              transform: 'translateX(50%)',
+                            }}
+                          />
+                        )}
+                      </div>
+                    </TableHead>
                   ))}
                 </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </div>
+              ))}
+            </TableHeader>
+            <TableBody>
+              {filteredRowCount === 0 ? (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell
+                    colSpan={table.getVisibleLeafColumns().length}
+                    className="h-36 text-center text-lg font-medium text-zinc-800 dark:text-zinc-200"
+                  >
+                    {emptyMessage}
+                  </TableCell>
+                </TableRow>
+              ) : (
+                table.getRowModel().rows.map(row => (
+                  <TableRow key={row.id} className="dark:hover:bg-zinc-700">
+                    {row.getVisibleCells().map(cell => (
+                      <TableCell
+                        key={cell.id}
+                        className="py-2 align-top"
+                        style={{
+                          width: cell.column.getSize(),
+                        }}
+                      >
+                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </div>
+      ) : filteredRowCount === 0 ? (
+        <div className="grid h-36 place-items-center text-lg font-medium text-zinc-800 dark:text-zinc-200">
+          {emptyMessage}
+        </div>
+      ) : (
+        <GalleryLayouts
+          layout={effectiveLayout}
+          rows={table.getRowModel().rows}
+          useExhentaiGalleryLinks={effectiveUseExhentaiGalleryLinks}
+        />
+      )}
 
       {filteredRowCount > 0 && (
-        <TablePagination
-          // 切换页码、页长或筛选范围后丢弃尚未提交的跳转输入。
-          key={`${effectivePageSize}-${pageIndex}-${filteredRowCount}`}
-          table={table}
-          totalCount={data.length}
-          matchedCount={columnFilters.length ? filteredRowCount : undefined}
-        />
+        // 只按分页器自身宽度换行，避免容器查询改变上方悬浮预览的定位基准。
+        <div className="@container">
+          <TablePagination
+            // 切换页码、页长或筛选范围后丢弃尚未提交的跳转输入。
+            key={paginationKey}
+            table={table}
+            totalCount={data.length}
+            matchedCount={columnFilters.length ? filteredRowCount : undefined}
+          />
+        </div>
       )}
     </div>
   )

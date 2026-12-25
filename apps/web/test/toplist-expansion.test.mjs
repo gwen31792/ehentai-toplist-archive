@@ -20,6 +20,7 @@ import {
   deserializeTablePreferences,
   normalizeTablePreferences,
   serializeTablePreferences,
+  TABLE_LAYOUTS,
 } from '../src/lib/table-preferences.ts'
 import { queryToplistItems } from '../src/lib/toplist-data.ts'
 
@@ -92,6 +93,9 @@ function setup(t) {
 
 test('页面与 API 四榜各 1,000 行，联合索引按榜单顺序读取，移除旧索引不改变查询结果', async t => {
   const { db, plans } = setup(t)
+  db.exec(
+    'UPDATE galleries SET rating = 4.51 WHERE gallery_id = 1; UPDATE galleries SET rating = 0 WHERE gallery_id = 2',
+  )
   const request = period => GET(new Request(`https://example.org/api/data?list_date=${date}&period_type=${period}`))
   // 即使当天四榜已经写满，也要等到下一次 UTC 零点才能公开查询。
   for (const period of TOPLIST_PERIOD_TYPES) assert.equal((await request(period)).status, 400)
@@ -106,12 +110,17 @@ test('页面与 API 四榜各 1,000 行，联合索引按榜单顺序读取，�
       assert.equal(items.length, 1000)
       assert.equal(Object.hasOwn(items[0], 'created_at'), false)
       assert.deepEqual(
+        items.slice(0, 3).map(item => item.rating),
+        [4.51, 0, null],
+      )
+      assert.deepEqual(
         items.map(r => [r.rank, r.gallery_id, r.points]),
         Array.from({ length: 1000 }, (_, n) => [n + 1, n + 1, 1000 * (i + 1) - n - 1]),
       )
       const missing = items[200]
       assert.equal(missing.gallery_name, 'ID 201')
       assert.equal(missing.gallery_url, null)
+      assert.equal(missing.rating, null)
       assert.equal(missing.preview_url, null)
       assert.equal(items[0].tags, null)
       assert.equal(items[1].gallery_type, null)
@@ -243,7 +252,18 @@ test('仅无有效偏好时默认每页 20 条，旧 Cookie 和部分本地偏�
   assert.deepEqual(normalizeTablePreferences({ pageSize: 50 }, initial), { ...saved, pageSize: 50 })
 })
 
-test('客户端优先恢复本地页长，切换榜单时沿用用户刚保存的页长及原有列设置', async t => {
+test('布局菜单顺序与画稿一致，旧偏好和无效布局回退到 Archive，合法布局可往返 Cookie', () => {
+  assert.deepEqual(TABLE_LAYOUTS, ['Archive', 'Minimal', 'Minimal+', 'Compact', 'Extended', 'Thumbnail'])
+  for (const layout of [undefined, null, '', 'unknown', ['Compact']]) {
+    assert.equal(normalizeTablePreferences({ layout }).layout, 'Archive')
+  }
+  for (const layout of TABLE_LAYOUTS) {
+    const saved = { ...defaultTablePreferences, layout }
+    assert.deepEqual(deserializeTablePreferences(serializeTablePreferences(saved)), saved)
+  }
+})
+
+test('客户端优先恢复本地页长，切换榜单时保留布局、页长及原有列设置', async t => {
   const storage = new Map([['data-table-store', JSON.stringify({ state: { pageSize: 10 }, version: 0 })]])
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   Object.defineProperty(globalThis, 'localStorage', {
@@ -257,13 +277,20 @@ test('客户端优先恢复本地页长，切换榜单时沿用用户刚保存�
 
   // Zustand 在模块初始化时绑定 storage，单独加载测试实例，避免影响表格首屏测试。
   const { hydrateTableStoreOnce, useTableStore } = await import('../src/lib/stores/table-store.ts?hydration')
-  const initial = normalizeTablePreferences({ columnSizing: { rank: 90 }, columnVisibility: { preview_url: false } })
+  const initial = normalizeTablePreferences({
+    layout: 'Compact',
+    columnSizing: { rank: 90 },
+    columnVisibility: { preview_url: false },
+  })
   await hydrateTableStoreOnce(initial)
   assert.equal(useTableStore.getState().pageSize, 10)
+  assert.equal(useTableStore.getState().layout, 'Compact')
+  useTableStore.getState().setLayout('Thumbnail')
   useTableStore.getState().setPageSize(50)
   await hydrateTableStoreOnce(defaultTablePreferences)
   assert.equal(useTableStore.getState().pageSize, 50)
-  assert.deepEqual(JSON.parse(storage.get('data-table-store')).state, { ...initial, pageSize: 50 })
+  assert.equal(useTableStore.getState().layout, 'Thumbnail')
+  assert.deepEqual(JSON.parse(storage.get('data-table-store')).state, { ...initial, layout: 'Thumbnail', pageSize: 50 })
 })
 
 test('按筛选结果分页，历史、部分榜和空榜没有固定页数，切换页长偏好可恢复', async t => {
@@ -322,7 +349,7 @@ test('默认全选不排除空标签或空类型，保留跨榜选择、主动�
   assert.equal(selected(new Set(['b:other', 'a:selected']), null, 'and').length, 999)
 })
 
-test('实际表格首屏保留空字段、无链接和缺图行，积分区分 0 和未知，仅渲染当前页图片', async t => {
+async function createTableRenderer(t) {
   // tsx 在 Node 中将 next/image 的 CommonJS 默认导出多包了一层。仅在测试加载时解包。
   const hooks = registerHooks({
     resolve(specifier, context, next) {
@@ -348,10 +375,7 @@ test('实际表格首屏保留空字段、无链接和缺图行，积分区分 0
     if (original === undefined) delete globalThis.React
     else globalThis.React = original
   })
-  const data = rows(1000)
-  Object.assign(data[0], { gallery_name: 'ID 1', gallery_url: null, preview_url: null })
-  Object.assign(data[2], { gallery_url: 'invalid', preview_url: 'https://invalid.example/a.jpg' })
-  const render = (items, pageSize = defaultTablePreferences.pageSize, locale = 'en') =>
+  return (items, pageSize = defaultTablePreferences.pageSize, locale = 'en', preferences = {}) =>
     renderToStaticMarkup(
       React.createElement(
         NextIntlClientProvider,
@@ -362,10 +386,18 @@ test('实际表格首屏保留空字段、无链接和缺图行，积分区分 0
             ...defaultTablePreferences,
             pageSize,
             columnVisibility: { ...defaultTablePreferences.columnVisibility, points: true },
+            ...preferences,
           },
         }),
       ),
     )
+}
+
+test('实际表格首屏保留空字段、无链接和缺图行，积分区分 0 和未知，仅渲染当前页图片', async t => {
+  const render = await createTableRenderer(t)
+  const data = rows(1000)
+  Object.assign(data[0], { gallery_name: 'ID 1', gallery_url: null, preview_url: null })
+  Object.assign(data[2], { gallery_url: 'invalid', preview_url: 'https://invalid.example/a.jpg' })
   const markup = render(data, 10)
   t.diagnostic('10-row table HTML bytes ' + Buffer.byteLength(markup))
   assert.match(markup, /ID 1</)
@@ -397,4 +429,69 @@ test('实际表格首屏保留空字段、无链接和缺图行，积分区分 0
   const empty = render([])
   assert.match(empty, /No archive/)
   assert.doesNotMatch(empty, /Rows per page|<nav|Go to page/)
+})
+
+test('五种固定布局只展示当前页，沿用链接校验和打开方式，缺图、缺评分及空榜均可展示', async t => {
+  const render = await createTableRenderer(t)
+  const data = rows(21)
+  Object.assign(data[0], {
+    gallery_name: 'ID 1',
+    gallery_url: 'https://e-hentai.org/g/2/abcd/',
+    preview_url: 'https://invalid.example/a.jpg',
+    torrents_url: 'https://e-hentai.org/gallerytorrents.php?gid=2&t=abcd',
+    rating: null,
+  })
+  Object.assign(data[1], {
+    rating: 0,
+    published_time: '2026-12-11 08:57',
+    gallery_length: 24,
+    torrents_url: 'https://e-hentai.org/gallerytorrents.php?gid=2&t=abcd',
+  })
+  data[2].rating = 4.51
+
+  for (const layout of TABLE_LAYOUTS.slice(1)) {
+    const preferences = {
+      layout,
+      useExhentaiGalleryLinks: true,
+      columnVisibility: { preview_url: false, gallery_name: false },
+    }
+    const html = render(data, 10, 'en', preferences)
+    assert.match(html, /ID 1</)
+    assert.match(html, /Title 10</)
+    assert.doesNotMatch(html, /Title 11|invalid.example|Columns|08:57/)
+    assert.match(html, /2026-12-11/)
+    assert.match(html, /title="0 \/ 5"/)
+    assert.match(html, /title="4.51 \/ 5"/)
+    assert.equal((html.match(/title="[^"]+ \/ 5"/g) ?? []).length, 2)
+    assert.match(html, /Page 1 \/ 3/)
+    assert.match(html, /Page 1 of 3/)
+    assert.match(html, /21 total/)
+    assert.equal((html.match(/gallerytorrents\.php/g) ?? []).length, 1)
+    const covers = layout === 'Extended' || layout === 'Thumbnail'
+    assert.equal((html.match(/<img /g) ?? []).length, covers ? 9 : 0)
+    assert.equal((html.match(/href="https:\/\/exhentai\.org\/g\/2\//g) ?? []).length, covers ? 2 : 1)
+    if (covers) assert.match(html, /No Preview/)
+    if (layout.startsWith('Minimal')) assert.doesNotMatch(html, /24 pages|selected</)
+    else assert.match(html, /24 pages/)
+
+    const empty = render([], 10, 'zh', preferences)
+    assert.match(empty, /当天暂无存档/)
+    assert.doesNotMatch(empty, /每页|<nav|列设置/)
+  }
+})
+
+test('Compact 截取前 12 个标签，Extended 合并同组并保留英文回退、未知前缀和标签内的冒号', async t => {
+  const render = await createTableRenderer(t)
+  const data = rows(2)
+  data[0].tags_zh = ['l:日语', 'a:甲', 'loc:江户', 'a:乙', ...Array.from({ length: 9 }, (_, n) => 'o:标签' + n)].join(
+    ', ',
+  )
+  data[1].tags = 'artist:author, unknown:test:value, no prefix'
+  const compact = render(data, 20, 'zh', { layout: 'Compact' })
+  assert.match(compact, />标签7</)
+  assert.doesNotMatch(compact, /标签8/)
+  const extended = render(data, 20, 'zh', { layout: 'Extended' })
+  assert.match(extended, />标签8</)
+  assert.match(extended, /画师.*>甲<.*>乙<.*地点.*>江户</)
+  assert.match(extended, />author<.*unknown.*>test:value<.*>no prefix</)
 })

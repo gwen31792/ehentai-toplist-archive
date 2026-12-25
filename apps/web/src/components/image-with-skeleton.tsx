@@ -10,6 +10,7 @@ interface ImageWithSkeletonProps {
   alt: string
   width: number | null
   height: number | null
+  sizes?: string
   className?: string
 }
 
@@ -19,7 +20,7 @@ function getPreviewAspectRatio(width: number | null, height: number | null): str
 
 // 这部分确定是有缓存的，在本地测试时，可以看到首次 GET /_next/image，后续不会 GET /_next/image
 // 而且 ehentai 自己也套了 cloudflare，从 r2 中获取图片减少源站负担可以不着急做
-export function ImageWithSkeleton({ src, alt, width, height, className }: ImageWithSkeletonProps) {
+export function ImageWithSkeleton({ src, alt, width, height, sizes = '100vw', className }: ImageWithSkeletonProps) {
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null)
   const aspectRatio = getPreviewAspectRatio(width, height)
   const imageLoaded = loadedSrc === src
@@ -31,7 +32,7 @@ export function ImageWithSkeleton({ src, alt, width, height, className }: ImageW
         src={src}
         alt={alt}
         fill
-        sizes="100vw"
+        sizes={sizes}
         quality={100}
         className={cn('m-0 object-contain', className)}
         onLoad={() => setLoadedSrc(src)}

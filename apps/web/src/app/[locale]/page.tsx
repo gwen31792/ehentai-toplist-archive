@@ -77,7 +77,7 @@ export default async function Home({ searchParams }: HomeProps) {
         <GitHubLink />
         <ThemeToggle />
       </div>
-      <div className="max-w-2xl px-4 py-8 text-center">
+      <div className="max-w-2xl px-4 py-8 text-center max-lg:pt-16">
         <h1 className="mb-4 text-4xl font-bold text-zinc-800 dark:text-zinc-200">{t('title')}</h1>
         <p className="text-lg font-medium text-zinc-600 dark:text-zinc-400">
           {t.rich('description', {

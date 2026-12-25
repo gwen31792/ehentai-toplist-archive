@@ -2,7 +2,15 @@ import type { ColumnSizingState, VisibilityState } from '@tanstack/react-table'
 
 export type TagFilterMode = 'or' | 'and'
 
+export const TABLE_LAYOUTS = ['Archive', 'Minimal', 'Minimal+', 'Compact', 'Extended', 'Thumbnail'] as const
+export type TableLayout = (typeof TABLE_LAYOUTS)[number]
+
+export function isTableLayout(value: unknown): value is TableLayout {
+  return TABLE_LAYOUTS.some(layout => layout === value)
+}
+
 export interface TablePreferences {
+  layout: TableLayout
   pageSize: number
   columnVisibility: VisibilityState
   columnSizing: ColumnSizingState
@@ -31,6 +39,7 @@ export const defaultColumnVisibility: VisibilityState = {
 }
 
 export const defaultTablePreferences: TablePreferences = {
+  layout: 'Archive',
   pageSize: 20,
   columnVisibility: defaultColumnVisibility,
   columnSizing: {},
@@ -74,6 +83,7 @@ export function normalizeTablePreferences(value: unknown, defaults = defaultTabl
 
   // 读取旧 cookie / 非完整对象时，缺失字段自动回退到默认值，避免配置升级后炸掉。
   return {
+    layout: isTableLayout(value.layout) ? value.layout : defaults.layout,
     pageSize,
     columnVisibility: {
       ...defaults.columnVisibility,

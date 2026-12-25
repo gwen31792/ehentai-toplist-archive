@@ -25,7 +25,7 @@ function setup(t) {
   const writes = []
   mockGlobal(t, 'caches', {
     open: async name => {
-      assert.equal(name, 'toplist-items-v2')
+      assert.equal(name, 'toplist-items-v3')
       return { match, put }
     },
   })

@@ -8,22 +8,14 @@ import {
   normalizeTablePreferences,
   serializeTablePreferences,
   TABLE_PREFERENCES_COOKIE,
+  type TableLayout,
   type TablePreferences,
   type TagFilterMode,
 } from '@/lib/table-preferences'
 
 import type { ColumnSizingState, VisibilityState } from '@tanstack/react-table'
 
-interface TableState {
-  // 持久化偏好
-  pageSize: number
-  columnVisibility: VisibilityState
-  columnSizing: ColumnSizingState
-  tagFilterMode: TagFilterMode
-  preserveTagSelection: boolean
-  preserveTypeSelection: boolean
-  useExhentaiGalleryLinks: boolean
-
+interface TableState extends TablePreferences {
   // 会话内状态，不进入 localStorage/cookie，避免把用户选择的大量标签写进持久化偏好。
   tagSelectionIntent: string[] | null
   // intent 保存的是当前语言下的展示文本，恢复前必须确认语言一致。
@@ -35,6 +27,7 @@ interface TableState {
   hasHydrated: boolean
 
   // actions
+  setLayout: (layout: TableLayout) => void
   setPageSize: (pageSize: number) => void
   setColumnVisibility: (updaterOrValue: VisibilityState | ((old: VisibilityState) => VisibilityState)) => void
   setColumnSizing: (updaterOrValue: ColumnSizingState | ((old: ColumnSizingState) => ColumnSizingState)) => void
@@ -47,19 +40,9 @@ interface TableState {
   setHasHydrated: (hydrated: boolean) => void
 }
 
-function pickTablePreferences(
-  state: Pick<
-    TableState,
-    | 'pageSize'
-    | 'columnVisibility'
-    | 'columnSizing'
-    | 'tagFilterMode'
-    | 'preserveTagSelection'
-    | 'preserveTypeSelection'
-    | 'useExhentaiGalleryLinks'
-  >,
-): TablePreferences {
+function pickTablePreferences(state: TablePreferences): TablePreferences {
   return {
+    layout: state.layout,
     pageSize: state.pageSize,
     columnVisibility: state.columnVisibility,
     columnSizing: state.columnSizing,
@@ -82,18 +65,17 @@ function writeTablePreferencesCookie(preferences: TablePreferences) {
 export const useTableStore = create<TableState>()(
   persist(
     set => ({
-      pageSize: defaultTablePreferences.pageSize,
-      columnVisibility: defaultTablePreferences.columnVisibility,
-      columnSizing: defaultTablePreferences.columnSizing,
-      tagFilterMode: defaultTablePreferences.tagFilterMode,
-      preserveTagSelection: defaultTablePreferences.preserveTagSelection,
-      preserveTypeSelection: defaultTablePreferences.preserveTypeSelection,
-      useExhentaiGalleryLinks: defaultTablePreferences.useExhentaiGalleryLinks,
+      ...defaultTablePreferences,
       tagSelectionIntent: null,
       tagSelectionIntentLocale: null,
       typeSelectionIntent: null,
       hasHydrated: false,
 
+      setLayout: layout =>
+        set(state => {
+          writeTablePreferencesCookie(pickTablePreferences({ ...state, layout }))
+          return { layout }
+        }),
       setPageSize: pageSize =>
         set(state => {
           const nextPreferences = pickTablePreferences({

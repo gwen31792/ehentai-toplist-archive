@@ -64,7 +64,7 @@ export async function queryToplistItems(listDate: string, periodType: PeriodType
   const key = `https://cache.local/toplist/${listDate}/${periodType}`
   let cache: Cache | undefined
   try {
-    cache = await caches.open('toplist-items-v2')
+    cache = await caches.open('toplist-items-v3')
     const response = await cache.match(key)
     if (response?.ok) {
       const items = await response.json()
@@ -88,8 +88,7 @@ async function selectToplistItems(listDate: string, periodType: PeriodType): Pro
 
   // 同一画廊在不同日期和周期的积分可以不同，排名和积分只取自对应榜单。
   // oxlint-disable-next-line no-unused-vars -- 显式排除画廊侧的同名字段和内部字段
-  const { gallery_id, created_at, updated_at, rating, gallery_name, ...galleryColumns } =
-    getTableColumns(galleriesTable)
+  const { gallery_id, created_at, updated_at, gallery_name, ...galleryColumns } = getTableColumns(galleriesTable)
 
   const result = await db
     .select({

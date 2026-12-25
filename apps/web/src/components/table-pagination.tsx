@@ -26,6 +26,65 @@ const arrowProps = {
 } as const
 const dividerClass = 'h-4 w-px bg-zinc-200 dark:bg-zinc-700'
 
+function PageSizeSelect({
+  pageSize,
+  onChange,
+  top = false,
+}: {
+  pageSize: number
+  onChange: (size: number) => void
+  top?: boolean
+}) {
+  return (
+    <Select value={String(pageSize)} onValueChange={value => onChange(Number(value))}>
+      <SelectTrigger className={cn('bg-zinc-50 text-foreground dark:bg-zinc-800', top ? 'w-17.5' : 'h-9 w-18')}>
+        <SelectValue>{pageSize}</SelectValue>
+      </SelectTrigger>
+      <SelectContent side={top ? 'bottom' : 'top'} align="start" className="w-22 min-w-0 bg-zinc-50 dark:bg-zinc-800">
+        {TABLE_PAGE_SIZES.map(size => (
+          <SelectItem
+            key={size}
+            value={String(size)}
+            className="focus:bg-zinc-100 data-[state=checked]:bg-zinc-100 dark:focus:bg-zinc-700 dark:data-[state=checked]:bg-zinc-700"
+          >
+            {size}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
+// 图文布局在筛选器左侧提供快速翻页，和底部分页共用同一份 TanStack 状态。
+export function TableQuickPagination<T>({ table }: { table: Table<T> }) {
+  const t = useTranslations('components.dataTable.pagination')
+  const { pageIndex, pageSize } = table.getState().pagination
+  const buttonProps = { ...arrowProps, className: 'size-9 bg-zinc-50 text-foreground sm:w-10.5 dark:bg-zinc-800' }
+
+  return (
+    <div className="mr-auto flex flex-wrap items-center justify-between gap-2 text-sm whitespace-nowrap text-zinc-700 max-sm:w-full sm:gap-8 dark:text-zinc-300">
+      <div className="flex items-center gap-2">
+        <span className="max-sm:sr-only">{t('itemsPerPage')}</span>
+        <PageSizeSelect top pageSize={pageSize} onChange={table.setPageSize} />
+      </div>
+      <div className="flex items-center gap-2">
+        <Button
+          {...buttonProps}
+          title={t('previous')}
+          onClick={table.previousPage}
+          disabled={!table.getCanPreviousPage()}
+        >
+          <ChevronLeft />
+        </Button>
+        {t('quickStatus', { page: pageIndex + 1, pages: table.getPageCount() })}
+        <Button {...buttonProps} title={t('next')} onClick={table.nextPage} disabled={!table.getCanNextPage()}>
+          <ChevronRight />
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 // 输入期间只保存草稿，Enter 和按钮共用表单提交逻辑。
 function PageJump({ pageCount, onJump }: { pageCount: number; onJump: (page: number) => void }) {
   const t = useTranslations('components.dataTable.pagination')
@@ -83,8 +142,8 @@ export function TablePagination<T>({ table, totalCount, matchedCount }: TablePag
   const canGoForward = table.getCanNextPage()
 
   return (
-    <div className="mt-4 grid items-center justify-items-center gap-3 pb-9 text-sm whitespace-nowrap text-zinc-700 md:grid-cols-[1fr_1fr] xl:grid-cols-[1fr_auto_1fr] min-[90rem]:gap-x-6 dark:text-zinc-300">
-      <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 sm:gap-x-4 md:justify-start md:justify-self-start min-[90rem]:flex-nowrap">
+    <div className="mt-4 grid items-center justify-items-center gap-3 pb-9 text-sm whitespace-nowrap text-zinc-700 md:grid-cols-[1fr_1fr] xl:grid-cols-[1fr_auto_1fr] @min-[85rem]:gap-x-6 dark:text-zinc-300">
+      <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 sm:gap-x-4 md:justify-start md:justify-self-start @min-[85rem]:flex-nowrap">
         <div className="flex items-center gap-2">
           {matchedCount !== undefined && (
             <>
@@ -94,25 +153,10 @@ export function TablePagination<T>({ table, totalCount, matchedCount }: TablePag
           )}
           {t('total', { count: totalCount })}
         </div>
-        <span className={cn(dividerClass, matchedCount === undefined ? 'max-sm:hidden' : 'max-[90rem]:hidden')} />
+        <span className={cn(dividerClass, matchedCount === undefined ? 'max-sm:hidden' : '@max-[85rem]:hidden')} />
         <div className="flex items-center gap-2">
           {t('perPage')}
-          <Select value={String(pageSize)} onValueChange={value => table.setPageSize(Number(value))}>
-            <SelectTrigger className="h-9 w-18 bg-zinc-50 text-foreground dark:bg-zinc-800">
-              <SelectValue>{pageSize}</SelectValue>
-            </SelectTrigger>
-            <SelectContent side="top" align="start" className="w-22 min-w-0 bg-zinc-50 dark:bg-zinc-800">
-              {TABLE_PAGE_SIZES.map(size => (
-                <SelectItem
-                  key={size}
-                  value={String(size)}
-                  className="focus:bg-zinc-100 data-[state=checked]:bg-zinc-100 dark:focus:bg-zinc-700 dark:data-[state=checked]:bg-zinc-700"
-                >
-                  {size}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <PageSizeSelect pageSize={pageSize} onChange={table.setPageSize} />
         </div>
       </div>
 

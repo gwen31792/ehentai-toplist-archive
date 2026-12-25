@@ -3,14 +3,16 @@
 import React, { useMemo, useState } from 'react'
 
 import { Table, VisibilityState } from '@tanstack/react-table'
-import { ExternalLink, Filter, Search, Settings, Tags, X } from 'lucide-react'
+import { ExternalLink, Filter, LayoutTemplate, Search, Settings, Tags, X } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 
 import { ClickableHoverCard } from '@/components/clickable-hover-card'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { VirtualizedFilterList } from '@/components/virtualized-filter-list'
+import { isTableLayout, TABLE_LAYOUTS, type TableLayout } from '@/lib/table-preferences'
 import {
   getSelectedCurrentItemCount,
   getSelectedCurrentTagCount,
@@ -28,6 +30,9 @@ type TagFilterMode = (typeof tagFilterModes)[number]['mode']
 
 interface TableHeaderControlsProps<TData> {
   table: Table<TData>
+  layout: TableLayout
+  onLayoutChange: (layout: TableLayout) => void
+  children?: React.ReactNode
   filtersDisabled: boolean
   columnVisibility: VisibilityState
   selectedTags: Set<string>
@@ -46,8 +51,50 @@ interface TableHeaderControlsProps<TData> {
   onSelectedTypesChange: (types: Set<string> | null) => void
 }
 
+function LayoutSelect({ layout, onChange }: { layout: TableLayout; onChange: (layout: TableLayout) => void }) {
+  const t = useTranslations('components.dataTable')
+  return (
+    <Select value={layout} onValueChange={value => isTableLayout(value) && onChange(value)}>
+      <SelectTrigger
+        title={t('layout')}
+        className={cn(
+          'w-auto bg-zinc-50 font-medium max-sm:gap-2 sm:min-w-48 sm:pl-4 dark:bg-zinc-800',
+          layout === 'Archive' && 'max-sm:col-span-2',
+        )}
+      >
+        <LayoutTemplate className="size-4" />
+        <span className={cn('sm:mx-3', layout !== 'Archive' && 'max-sm:sr-only')}>{t('layout')}</span>
+        <span className="mr-auto text-zinc-500 sm:pr-0.5 dark:text-zinc-400">
+          <SelectValue>{layout}</SelectValue>
+        </span>
+      </SelectTrigger>
+      <SelectContent align="end" className="w-(--radix-select-trigger-width) min-w-48 bg-zinc-50 dark:bg-zinc-800">
+        {TABLE_LAYOUTS.map(value => (
+          <React.Fragment key={value}>
+            <SelectItem
+              value={value}
+              className="focus:bg-zinc-100 data-[state=checked]:bg-zinc-100 dark:focus:bg-zinc-700 dark:data-[state=checked]:bg-zinc-700"
+            >
+              {value}
+              {value === 'Archive' && (
+                <span className="absolute right-3 text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                  {t('archiveTable')}
+                </span>
+              )}
+            </SelectItem>
+            {value === 'Archive' && <SelectSeparator className="mx-1 bg-zinc-200 dark:bg-zinc-700" />}
+          </React.Fragment>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
 export function TableHeaderControls<TData>({
   table,
+  layout,
+  onLayoutChange,
+  children,
   filtersDisabled,
   columnVisibility,
   selectedTags,
@@ -132,8 +179,9 @@ export function TableHeaderControls<TData>({
   }
 
   return (
-    <div className="mb-4 flex items-center justify-end">
-      <div className="flex flex-wrap items-center justify-end gap-2">
+    <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
+      {children}
+      <div className="flex flex-wrap items-center justify-end gap-2 max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:[&>button]:px-2">
         {/* 类型筛选器 */}
         <Popover open={typePopoverOpen} onOpenChange={setTypePopoverOpen}>
           <PopoverTrigger asChild>
@@ -148,7 +196,7 @@ export function TableHeaderControls<TData>({
               )}
             >
               <Filter className="mr-2 size-4" />
-              {typeFilterButtonLabel}
+              <span className="truncate">{typeFilterButtonLabel}</span>
             </Button>
           </PopoverTrigger>
           <PopoverContent align="start" className="w-75 bg-zinc-50 dark:bg-zinc-800">
@@ -222,7 +270,7 @@ export function TableHeaderControls<TData>({
               )}
             >
               <Tags className="mr-2 size-4" />
-              {tagFilterButtonLabel}
+              <span className="truncate">{tagFilterButtonLabel}</span>
             </Button>
           </PopoverTrigger>
           <PopoverContent align="start" className="w-75 bg-zinc-50 dark:bg-zinc-800">
@@ -332,10 +380,10 @@ export function TableHeaderControls<TData>({
         {/* 画廊打开方式 */}
         <Popover open={openTargetPopoverOpen} onOpenChange={setOpenTargetPopoverOpen}>
           <PopoverTrigger asChild>
-            <Button variant="outline" className="bg-zinc-50 dark:bg-zinc-800">
+            <Button variant="outline" title={t('galleryOpenTargetTitle')} className="bg-zinc-50 dark:bg-zinc-800">
               <ExternalLink className="mr-2 size-4" />
-              {t('galleryOpenTarget')}
-              <span className="ml-1 text-zinc-500 dark:text-zinc-400">
+              <span className="max-sm:sr-only">{t('galleryOpenTarget')}</span>
+              <span className="text-zinc-500 sm:ml-1 dark:text-zinc-400">
                 {useExhentaiGalleryLinks ? t('galleryOpenTargetExhentai') : t('galleryOpenTargetEHentai')}
               </span>
             </Button>
@@ -367,41 +415,44 @@ export function TableHeaderControls<TData>({
           </PopoverContent>
         </Popover>
 
-        {/* 列设置 */}
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button variant="outline" className="bg-zinc-50 dark:bg-zinc-800">
-              <Settings className="mr-2 size-4" />
-              {t('columns')}
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="w-50 bg-zinc-50 dark:bg-zinc-800">
-            <div className="space-y-2">
-              <h4 className="leading-none font-medium text-zinc-900 dark:text-zinc-100">{t('toggleColumns')}</h4>
+        {/* 只有 Archive 使用用户设置的列，切换到固定布局时保留原设置。 */}
+        {layout === 'Archive' && (
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button variant="outline" className="bg-zinc-50 dark:bg-zinc-800">
+                <Settings className="mr-2 size-4" />
+                {t('columns')}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-50 bg-zinc-50 dark:bg-zinc-800">
               <div className="space-y-2">
-                {table
-                  .getAllColumns()
-                  .filter(column => column.getCanHide())
-                  .map(column => (
-                    <div key={column.id} className="flex items-center space-x-2">
-                      <Switch
-                        id={`col-toggle-${column.id}`}
-                        checked={columnVisibility[column.id] ?? true}
-                        onCheckedChange={value => column.toggleVisibility(!!value)}
-                        className="data-[state=checked]:bg-zinc-900 dark:data-[state=checked]:bg-zinc-100"
-                      />
-                      <label
-                        htmlFor={`col-toggle-${column.id}`}
-                        className="cursor-pointer text-sm font-normal text-zinc-700 dark:text-zinc-300"
-                      >
-                        {t(`headers.${column.id}`) || column.id}
-                      </label>
-                    </div>
-                  ))}
+                <h4 className="leading-none font-medium text-zinc-900 dark:text-zinc-100">{t('toggleColumns')}</h4>
+                <div className="space-y-2">
+                  {table
+                    .getAllColumns()
+                    .filter(column => column.getCanHide())
+                    .map(column => (
+                      <div key={column.id} className="flex items-center space-x-2">
+                        <Switch
+                          id={`col-toggle-${column.id}`}
+                          checked={columnVisibility[column.id] ?? true}
+                          onCheckedChange={value => column.toggleVisibility(!!value)}
+                          className="data-[state=checked]:bg-zinc-900 dark:data-[state=checked]:bg-zinc-100"
+                        />
+                        <label
+                          htmlFor={`col-toggle-${column.id}`}
+                          className="cursor-pointer text-sm font-normal text-zinc-700 dark:text-zinc-300"
+                        >
+                          {t(`headers.${column.id}`) || column.id}
+                        </label>
+                      </div>
+                    ))}
+                </div>
               </div>
-            </div>
-          </PopoverContent>
-        </Popover>
+            </PopoverContent>
+          </Popover>
+        )}
+        <LayoutSelect layout={layout} onChange={onLayoutChange} />
       </div>
     </div>
   )
