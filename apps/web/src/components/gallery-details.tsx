@@ -160,7 +160,7 @@ export function GalleryTitle({
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className={cn(classes, 'group pointer-events-auto visited:text-violet-700 dark:visited:text-violet-300')}
+      className={cn(classes, 'group pointer-events-auto visited:text-[#696969] dark:visited:text-[#a3a3a3]')}
     >
       {content}
     </Link>
