@@ -4,21 +4,29 @@ import { useRef, type ComponentProps, type ComponentRef, type ReactElement, type
 
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
 
-interface ClickableHoverCardProps extends Pick<
-  ComponentProps<typeof HoverCardContent>,
-  'align' | 'side' | 'sideOffset' | 'className'
-> {
+interface ClickableHoverCardProps
+  extends
+    Pick<ComponentProps<typeof HoverCardContent>, 'align' | 'side' | 'sideOffset' | 'className'>,
+    Pick<ComponentProps<typeof HoverCard>, 'open' | 'onOpenChange' | 'closeDelay'> {
   children: ReactElement
   content: ReactNode
   openDelay: number
 }
 
 // 每张卡片只识别自己的触发元素，点击其他行或按钮时仍允许 Radix 关闭当前卡片。
-export function ClickableHoverCard({ children, content, openDelay, ...contentProps }: ClickableHoverCardProps) {
+export function ClickableHoverCard({
+  children,
+  content,
+  openDelay,
+  closeDelay = 100,
+  open,
+  onOpenChange,
+  ...contentProps
+}: ClickableHoverCardProps) {
   const triggerRef = useRef<ComponentRef<typeof HoverCardTrigger>>(null)
 
   return (
-    <HoverCard openDelay={openDelay} closeDelay={100}>
+    <HoverCard open={open} onOpenChange={onOpenChange} openDelay={openDelay} closeDelay={closeDelay}>
       <HoverCardTrigger
         asChild
         ref={triggerRef}

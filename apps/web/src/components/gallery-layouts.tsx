@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 
 import { useTranslations } from 'next-intl'
 
@@ -7,9 +7,12 @@ import {
   GalleryCover,
   GalleryPages,
   type GalleryProps,
+  GalleryRank,
   GalleryRating,
   GalleryTitle,
   GalleryTorrent,
+  GalleryUploader,
+  type ListPreview,
 } from '@/components/gallery-details'
 import { CompactTags, ExtendedTags } from '@/components/gallery-tags'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -28,12 +31,21 @@ interface GalleryLayoutsProps {
 
 type GalleryRow = GalleryProps & { tags: string }
 
-// 与列表的 md 断点保持一致。窄屏标题占据第一行，左右两侧都放不下预览卡。
 const narrowList = '(width < 48rem)'
-function subscribeToListWidth(notify: () => void) {
-  const query = window.matchMedia(narrowList)
-  query.addEventListener('change', notify)
-  return () => query.removeEventListener('change', notify)
+const touchOnly = '(pointer: coarse) and (any-hover: none)'
+
+// 纯触屏直接打开画廊，避免轻触聚焦后留下预览。窄屏有鼠标时在标题下方显示。
+function getPreviewSide(): ListPreview['side'] | undefined {
+  if (window.matchMedia(touchOnly).matches) return undefined
+  return window.matchMedia(narrowList).matches ? 'bottom' : 'left'
+}
+
+function subscribeToPreviewMedia(notify: () => void) {
+  const queries = [narrowList, touchOnly].map(query => window.matchMedia(query))
+  for (const query of queries) query.addEventListener('change', notify)
+  return () => {
+    for (const query of queries) query.removeEventListener('change', notify)
+  }
 }
 
 function PublishedDate({ item }: { item: QueryResponseItem }) {
@@ -41,11 +53,17 @@ function PublishedDate({ item }: { item: QueryResponseItem }) {
 }
 
 // Minimal+ 没有关注标签时与 Minimal 相同。筛选条件并不代表用户关注了这些标签。
-function ListRow({ item, href, tags, compact, narrow }: GalleryRow & { compact: boolean; narrow: boolean }) {
+function ListRow({ item, href, tags, compact, preview }: GalleryRow & { compact: boolean; preview?: ListPreview }) {
   return (
-    <TableRow className="border-zinc-200 hover:bg-zinc-200/60 max-md:grid max-md:grid-cols-[minmax(0,1fr)_108px_minmax(0,1fr)] max-md:items-center max-md:gap-x-1.5 max-md:gap-y-1 max-md:p-2 dark:border-zinc-700 dark:hover:bg-zinc-800">
+    <TableRow className="border-zinc-200 hover:bg-zinc-200/60 max-md:grid max-md:grid-cols-[auto_minmax(0,1fr)_108px_minmax(80px,1fr)] max-md:items-center max-md:gap-x-1.5 max-md:gap-y-1 max-md:p-2 dark:border-zinc-700 dark:hover:bg-zinc-800">
+      <TableCell className="p-0 text-center max-md:row-start-1 md:border-r md:border-zinc-200 dark:md:border-zinc-700">
+        <GalleryRank item={item} />
+      </TableCell>
       <TableCell
-        className={cn('p-0 md:border-r md:border-zinc-200 dark:md:border-zinc-700', compact ? 'md:h-13' : 'md:h-6.5')}
+        className={cn(
+          'p-0 max-md:col-span-2 md:border-r md:border-zinc-200 dark:md:border-zinc-700',
+          compact ? 'md:h-13' : 'md:h-6.5',
+        )}
       >
         <GalleryCategory
           category={item.gallery_type}
@@ -73,17 +91,21 @@ function ListRow({ item, href, tags, compact, narrow }: GalleryRow & { compact: 
       <TableCell
         className={cn(
           'min-w-0 p-0 max-md:row-start-1',
-          compact ? 'max-md:col-span-full' : 'max-md:col-span-2',
+          compact ? 'max-md:col-span-3' : 'max-md:col-span-2',
           compact ? 'md:border-r md:border-zinc-200 md:px-[7px] dark:md:border-zinc-700' : 'md:px-1',
         )}
       >
         <GalleryTitle
           item={item}
           href={href}
-          previewSide={narrow ? 'bottom' : 'left'}
-          className={cn('block truncate', compact ? 'mb-[3px] text-base leading-5' : 'text-[13.333px] leading-4.5')}
-        />
-        {compact && <CompactTags tags={tags} />}
+          preview={preview}
+          titleClassName={cn(
+            'block truncate',
+            compact ? 'mb-[3px] text-base leading-5' : 'text-[13.333px] leading-4.5',
+          )}
+        >
+          {compact && <CompactTags tags={tags} />}
+        </GalleryTitle>
       </TableCell>
       {!compact && (
         <TableCell className="p-0 md:border-r md:border-zinc-200 dark:md:border-zinc-700">
@@ -95,14 +117,13 @@ function ListRow({ item, href, tags, compact, narrow }: GalleryRow & { compact: 
       <TableCell
         className={cn(
           'min-w-0 p-0 md:px-[5px]',
-          compact ? 'max-md:justify-self-center' : 'max-md:col-start-3 max-md:row-start-1 max-md:text-right',
+          compact
+            ? 'max-md:max-w-full max-md:justify-self-center'
+            : 'max-md:col-start-4 max-md:row-start-1 max-md:text-right',
         )}
       >
-        <div
-          className={cn('max-w-[120px] truncate', compact && 'mb-1.5 text-center')}
-          title={item.uploader ?? undefined}
-        >
-          {item.uploader || '—'}
+        <div className={cn('max-w-[120px] truncate', compact && 'mb-1.5 text-center')}>
+          <GalleryUploader uploader={item.uploader} />
         </div>
         {compact && (
           <div className="text-center">
@@ -122,7 +143,8 @@ function ExtendedRow({ item, href, tags }: GalleryRow) {
           <GalleryCover item={item} href={href} />
         </div>
       </div>
-      <div className="flex flex-col items-center">
+      <div className="flex flex-col items-center pt-2">
+        <GalleryRank item={item} />
         <div className="grid h-[50px] place-items-center pt-[5px]">
           <GalleryCategory category={item.gallery_type} className="h-[37px] w-28" />
         </div>
@@ -132,8 +154,8 @@ function ExtendedRow({ item, href, tags }: GalleryRow) {
         <div className="grid h-6 place-items-center">
           <GalleryRating rating={item.rating} />
         </div>
-        <div className="w-30 truncate text-center leading-6" title={item.uploader ?? undefined}>
-          {item.uploader || '—'}
+        <div className="w-30 truncate text-center leading-6">
+          <GalleryUploader uploader={item.uploader} />
         </div>
         <div className="grid h-5 place-items-center">
           <GalleryPages count={item.gallery_length} />
@@ -142,10 +164,14 @@ function ExtendedRow({ item, href, tags }: GalleryRow) {
           <GalleryTorrent item={item} />
         </div>
       </div>
-      <div className="min-w-0 border-zinc-200 px-2 pt-[7px] pb-3 max-md:col-span-full md:border-l dark:border-zinc-700">
-        <GalleryTitle item={item} href={href} className="mb-[11px] line-clamp-3 text-base leading-5 wrap-anywhere" />
+      <GalleryTitle
+        item={item}
+        href={href}
+        className="border-zinc-200 px-2 pt-[7px] pb-3 max-md:col-span-full md:border-l dark:border-zinc-700"
+        titleClassName="mb-[11px] line-clamp-3 text-base leading-5 wrap-anywhere"
+      >
         <ExtendedTags tags={tags} />
-      </div>
+      </GalleryTitle>
     </article>
   )
 }
@@ -156,12 +182,16 @@ function Thumbnail({ item, href }: GalleryProps) {
       <GalleryTitle
         item={item}
         href={href}
-        className="mb-[3px] line-clamp-2 h-8 text-center text-[13.333px] leading-4 wrap-anywhere"
+        className="mb-[3px]"
+        titleClassName="line-clamp-2 h-8 text-center text-[13.333px] leading-4 wrap-anywhere"
       />
       <div className="w-full max-w-[252px]">
         <GalleryCover item={item} href={href} />
       </div>
       <div className="flex h-[46px] gap-2">
+        <div className="self-center">
+          <GalleryRank item={item} />
+        </div>
         <div className="flex flex-col items-center gap-[5px] pt-1">
           <GalleryCategory category={item.gallery_type} className="h-5 w-28" />
           <PublishedDate item={item} />
@@ -183,11 +213,8 @@ function Thumbnail({ item, href }: GalleryProps) {
 // 从同一页的 TanStack 行读取已本地化的标签，固定布局不受 Archive 隐藏列及列宽影响。
 export function GalleryLayouts({ layout, rows, useExhentaiGalleryLinks }: GalleryLayoutsProps) {
   const t = useTranslations('components.dataTable')
-  const narrow = useSyncExternalStore(
-    subscribeToListWidth,
-    () => window.matchMedia(narrowList).matches,
-    () => false,
-  )
+  const [previewItem, setPreviewItem] = useState<QueryResponseItem | null>(null)
+  const previewSide = useSyncExternalStore(subscribeToPreviewMedia, getPreviewSide, () => 'left' as const)
   const compact = layout === 'Compact'
   const galleries = rows.map(row => ({
     id: row.id,
@@ -195,6 +222,19 @@ export function GalleryLayouts({ layout, rows, useExhentaiGalleryLinks }: Galler
     href: getGalleryHref(row.original, useExhentaiGalleryLinks),
     tags: row.getValue<string>('tags'),
   }))
+
+  function getPreview(item: QueryResponseItem): ListPreview | undefined {
+    if (!previewSide) return undefined
+    return {
+      side: previewSide,
+      open: previewItem === item,
+      onOpenChange(open) {
+        // 跨行时只接受当前条目的关闭事件，避免上一行的延迟回调收起新图。
+        if (open) setPreviewItem(item)
+        else setPreviewItem(current => (current === item ? null : current))
+      },
+    }
+  }
 
   return (
     <div className="text-xs text-zinc-700 dark:text-zinc-300">
@@ -214,6 +254,7 @@ export function GalleryLayouts({ layout, rows, useExhentaiGalleryLinks }: Galler
         <Table className="table-fixed border border-zinc-300 text-xs max-md:block dark:border-zinc-600">
           <TableHeader className="max-md:hidden">
             <TableRow className="border-zinc-300 hover:bg-transparent dark:border-zinc-600 [&>th]:h-[22px] [&>th]:font-bold [&>th]:text-inherit">
+              <TableHead className="w-[54px] px-1 text-center">{t('headers.rank')}</TableHead>
               <TableHead className={compact ? 'w-[121px]' : 'w-[101px]'} />
               <TableHead className={compact ? 'w-[134px] pl-[5px]' : 'w-[154px] pl-[9px]'}>
                 {t('publishedDate')}
@@ -225,7 +266,7 @@ export function GalleryLayouts({ layout, rows, useExhentaiGalleryLinks }: Galler
           </TableHeader>
           <TableBody className="max-md:block">
             {galleries.map(({ id, ...gallery }) => (
-              <ListRow key={id} {...gallery} compact={compact} narrow={narrow} />
+              <ListRow key={id} {...gallery} compact={compact} preview={getPreview(gallery.item)} />
             ))}
           </TableBody>
         </Table>

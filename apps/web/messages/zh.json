@@ -68,6 +68,7 @@
       "layout": "布局",
       "archiveTable": "表格",
       "publishedDate": "发布日期",
+      "pointsHint": "积分：{points}",
       "title": "标题",
       "pages": "{count} 页",
       "noPreview": "暂无预览图",

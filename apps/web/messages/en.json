@@ -68,6 +68,7 @@
       "layout": "Layout",
       "archiveTable": "Table",
       "publishedDate": "Published",
+      "pointsHint": "Points: {points}",
       "title": "Title",
       "pages": "{count, plural, one {# page} other {# pages}}",
       "noPreview": "No Preview",

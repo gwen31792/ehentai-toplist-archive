@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+
 import Link from 'next/link'
 
 import { CircleArrowDown, Star } from 'lucide-react'
@@ -94,42 +96,85 @@ export function GalleryPages({ count }: { count: number | null }) {
   )
 }
 
-// 仅纯文字列表在悬停时加载预览，长标题截断后仍可查看完整名称。
+export function GalleryUploader({ uploader }: { uploader: string | null }) {
+  const name = uploader?.trim()
+  if (!name || name === '(Disowned)') return '—'
+  // 单独的点路径会被浏览器折叠，不能指向用户页。
+  if (name === '.' || name === '..') return name
+
+  return (
+    <Link
+      href={`https://e-hentai.org/uploader/${encodeURIComponent(name)}`}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={name}
+      className="hover:underline"
+    >
+      {name}
+    </Link>
+  )
+}
+
+// 名次和积分都取自当期榜单。缺页时不补号，未知积分不生成提示。
+export function GalleryRank({ item }: { item: QueryResponseItem }) {
+  const t = useTranslations('components.dataTable')
+  return (
+    <span
+      className="text-xs font-medium whitespace-nowrap text-zinc-600 tabular-nums dark:text-zinc-300"
+      title={item.points == null ? undefined : t('pointsHint', { points: item.points })}
+    >
+      {item.rank == null ? '—' : `#${item.rank}`}
+    </span>
+  )
+}
+
+export interface ListPreview {
+  side: 'left' | 'bottom'
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}
+
+// 标签和标题共用原生链接，只在标题上截断文字，保留标签自己的颜色和提示。
 export function GalleryTitle({
   item,
   href,
   className,
-  previewSide,
-}: GalleryProps & { className: string; previewSide?: 'left' | 'bottom' }) {
+  titleClassName,
+  children,
+  preview,
+}: GalleryProps & { className?: string; titleClassName: string; children?: ReactNode; preview?: ListPreview }) {
   const title = item.gallery_name || `ID ${item.gallery_id}`
-  const classes = cn('text-foreground', className)
-  if (!href)
-    return (
-      <span className={classes} title={title}>
+  const classes = cn('block min-w-0 text-foreground', className)
+  const content = (
+    <>
+      <span className={cn('group-hover:underline', titleClassName)} title={title}>
         {title}
       </span>
-    )
+      {children}
+    </>
+  )
+  if (!href) return <div className={classes}>{content}</div>
 
   const link = (
     <Link
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      title={title}
-      className={cn(classes, 'pointer-events-auto hover:underline')}
+      className={cn(classes, 'group pointer-events-auto visited:text-violet-700 dark:visited:text-violet-300')}
     >
-      {title}
+      {content}
     </Link>
   )
-  if (!previewSide || !validPreviewUrl(item.preview_url)) return link
+  if (!preview || !validPreviewUrl(item.preview_url)) return link
 
-  // 窄屏浮层可能盖住工具栏或相邻标题，只让标题本身响应指针。
+  // 连同 Radix 的定位容器一起穿透鼠标。跨行时不保留上一张图的退出动画。
   return (
-    <div className="max-md:pointer-events-none">
+    <div className="pointer-events-none">
       <ClickableHoverCard
-        openDelay={50}
-        side={previewSide}
-        className="p-1 [&>div]:max-h-[min(70vh,calc(var(--radix-hover-card-content-available-height)-10px))]"
+        {...preview}
+        openDelay={0}
+        closeDelay={0}
+        className="animate-none! p-1 [&>div]:max-h-[min(70vh,calc(var(--radix-hover-card-content-available-height)-10px))]"
         content={
           <ImageWithSkeleton
             src={item.preview_url}

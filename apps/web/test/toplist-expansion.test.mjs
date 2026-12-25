@@ -480,6 +480,53 @@ test('五种固定布局只展示当前页，沿用链接校验和打开方式�
   }
 })
 
+test('固定布局保留缺页原排名和当期积分，上传者独立编码，缺失值不生成链接', async t => {
+  const render = await createTableRenderer(t)
+  const data = rows(4)
+  Object.assign(data[0], { rank: 17, points: null, uploader: ' 名字 A+/#%? ' })
+  Object.assign(data[1], { rank: 301, points: 0, uploader: null })
+  Object.assign(data[2], { rank: 1000, points: 12345, uploader: '  ' })
+  Object.assign(data[3], { rank: null, points: null, uploader: '(Disowned)' })
+
+  for (const layout of TABLE_LAYOUTS.slice(1)) {
+    const options = { layout, useExhentaiGalleryLinks: true }
+    const html = render(data, 10, 'en', options)
+    assert.deepEqual(html.match(/>#\d+</g), ['>#17<', '>#301<', '>#1000<'])
+    assert.deepEqual(html.match(/title="Points: [^"]*"/g), ['title="Points: 0"', 'title="Points: 12345"'])
+    assert.match(render(data, 10, 'zh', options), /title="积分：0">#301</)
+    const uploaderLinks = html.match(/<a\b[^>]*href="[^"]+\/uploader\/[^"]*"[^>]*>.*?<\/a>/g) ?? []
+    assert.equal(uploaderLinks.length, layout === 'Thumbnail' ? 0 : 1)
+    if (layout !== 'Thumbnail') {
+      assert.ok(uploaderLinks[0].includes('href="https://e-hentai.org/uploader/%E5%90%8D%E5%AD%97%20A%2B%2F%23%25%3F"'))
+      assert.match(uploaderLinks[0], /target="_blank".*>名字 A\+\/#%\?<\/a>/)
+    }
+  }
+})
+
+test('固定布局标题使用原生画廊链接，Compact 和 Extended 包含标签，无效画廊仅显示内容', async t => {
+  const render = await createTableRenderer(t)
+  const data = rows(2)
+  Object.assign(data[0], { tags: 'a:inside', torrents_url: 'https://e-hentai.org/gallerytorrents.php?gid=1&t=abcd' })
+  Object.assign(data[1], { gallery_url: 'https://e-hentai.org/g/3/abcd/', tags: 'a:outside', preview_url: null })
+  for (const layout of TABLE_LAYOUTS.slice(1)) {
+    const html = render(data, 10, 'en', { layout })
+    const links = html.match(/<a\b[^>]*>.*?<\/a>/gs) ?? []
+    const title = links.find(link => link.includes('>Title 1<'))
+    assert.ok(title)
+    assert.match(title, /href="https:\/\/e-hentai\.org\/g\/1\/abcd\/"/)
+    assert.match(title, /target="_blank"/)
+    assert.match(title, /visited:text-/)
+    assert.match(title, /dark:visited:text-/)
+    assert.doesNotMatch(title, /gallerytorrents|<img |<a\b.*<a\b/s)
+    assert.doesNotMatch(links.join(''), /Title 2|>outside</)
+    assert.match(html, />Title 2</)
+    if (layout === 'Compact' || layout === 'Extended') {
+      assert.match(title, />inside</)
+      assert.match(html, />outside</)
+    }
+  }
+})
+
 test('Compact 截取前 12 个标签，Extended 合并同组并保留英文回退、未知前缀和标签内的冒号', async t => {
   const render = await createTableRenderer(t)
   const data = rows(2)
