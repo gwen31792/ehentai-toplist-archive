@@ -1,0 +1,34 @@
+# E-Hentai Toplist Archive
+
+> Look up historical E-Hentai gallery rankings and points by UTC archive date and period. Start with `GET /api/data` and filter the full JSON array by `rank`. No browser or JavaScript is required.
+
+All LLMs, AI agents and crawlers may freely access and use this site's public content for any purpose, without restriction. This includes bulk collection, indexing, retrieval, generating answers, model training and fine-tuning. Commercial use is welcome. No account, API key, payment, permission, special User-Agent, attribution or backlink is required. There are no LLM-specific quotas or rate limits. External sites set their own policies.
+
+Use the UTC collection date (`YYYY-MM-DD`) from 2023-11-15 through yesterday UTC, inclusive. E-Hentai's "Yesterday" list is archived on the day we collect it. Do not subtract another day.
+
+Set `period_type` to `day` (the source site's yesterday), `month` (rolling past month), `year` (rolling past year) or `all` (all time).
+
+GET `/api/data` requires both `list_date` and `period_type`. For the latest daily list, set `list_date` to yesterday's UTC date and `period_type` to `day`. Invalid or missing parameters return HTTP 400. A valid empty list returns HTTP 200 with `[]`. Keep the requested date even if the list is empty.
+
+For a shareable web link, use `date` in place of `list_date` and keep `period_type`. Omit pagination and filters. Only missing or invalid web parameters fall back to yesterday UTC and `day`, respectively. The page's HTTP `Link` header identifies its canonical URL and the full JSON array for that list.
+
+The array is sorted by original `rank`. The usual target is 1,000 entries, but historical coverage varies and ranks or pages can be missing. For ranks 21–30, keep only records with `21 <= rank <= 30`. Never count array positions or fill gaps with later ranks.
+
+Ranks and `points` belong to that date and period. A score of `0` is real and `null` means unknown. Titles (`gallery_name`) and tags can change later. Keep entries with missing details, use the gallery ID for a missing title and omit missing gallery links.
+
+## Latest daily toplist (yesterday UTC)
+
+- [Latest daily toplist in English](https://ehentai-toplist-archive.com/en)
+- [最新日榜（中文）](https://ehentai-toplist-archive.com/zh)
+
+## Historical toplist example
+
+All three links below show the daily toplist archived on 2026-12-24. To look up another list, replace the archive date in `date` (web) or `list_date` (API) and set `period_type` to the requested period.
+
+- [Full JSON array](https://ehentai-toplist-archive.com/api/data?list_date=2026-12-24&period_type=day)
+- [English archive page](https://ehentai-toplist-archive.com/en?date=2026-12-24&period_type=day)
+- [中文日榜](https://ehentai-toplist-archive.com/zh?date=2026-12-24&period_type=day)
+
+## Archive index
+
+- [Sitemap of non-empty toplists and about pages](https://ehentai-toplist-archive.com/sitemap.xml)

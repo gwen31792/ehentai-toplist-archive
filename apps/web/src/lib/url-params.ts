@@ -35,3 +35,23 @@ export function isValidListDate(value: string): boolean {
 export function isPeriodType(value: string | null): value is PeriodType {
   return TOPLIST_PERIOD_TYPES.some(period => period === value)
 }
+
+export interface ResolvedToplistParams {
+  selectedDateString: string
+  selectedType: PeriodType
+}
+
+// 首页和 HTTP 发现链接共用回退规则，生成链接时无需导入数据库查询模块。
+export function resolveToplistParams({
+  dateParam,
+  periodTypeParam,
+}: {
+  dateParam: string | null
+  periodTypeParam: string | null
+}): ResolvedToplistParams {
+  return {
+    selectedDateString:
+      dateParam && isValidListDate(dateParam) ? dateParam : getLatestListDate().toISOString().slice(0, 10),
+    selectedType: isPeriodType(periodTypeParam) ? periodTypeParam : 'day',
+  }
+}

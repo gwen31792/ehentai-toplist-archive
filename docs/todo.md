@@ -8,7 +8,7 @@
 
 - [ ] 多月整合排行榜。
 - [ ] 推荐系统。
-- [ ] 研究 [Cloudflare Agent Readiness](https://blog.cloudflare.com/agent-readiness/)。
+- [ ] 按[面向 LLM 的榜单访问实施计划](agent-readiness.md)完善站点发现、榜单 API、OpenAPI 说明和 Markdown 访问。
 
 ## 图片加载优化（低优先级）
 

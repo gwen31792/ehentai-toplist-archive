@@ -1,0 +1,37 @@
+import { locales } from '@/i18n/routing'
+import { LLMS_LINK, SITE_ORIGIN } from '@/lib/site'
+import { resolveToplistParams } from '@/lib/url-params'
+
+import type { PeriodType } from '@ehentai-toplist-archive/db'
+
+// 只用归档日和周期引用整榜，避免把分页、筛选等个人状态带进公开链接。
+export function toplistSearch(date: string, period: PeriodType) {
+  return `?${new URLSearchParams({ date, period_type: period })}`
+}
+
+export function toplistDataHref(date: string, period: PeriodType) {
+  return `/api/data?${new URLSearchParams({ list_date: date, period_type: period })}`
+}
+
+// 通过响应头提供查询说明、规范地址和同榜数据，保持用户看到的页面和交互不变。
+export function pageLinkHeader({ pathname, searchParams }: Pick<URL, 'pathname' | 'searchParams'>) {
+  const locale = locales.find(lang => pathname === `/${lang}` || pathname === `/${lang}/about`)
+  if (!locale) return LLMS_LINK
+
+  const links = [LLMS_LINK]
+  let suffix = '/about'
+  if (pathname === `/${locale}`) {
+    const { selectedDateString, selectedType } = resolveToplistParams({
+      dateParam: searchParams.get('date'),
+      periodTypeParam: searchParams.get('period_type'),
+    })
+    suffix = toplistSearch(selectedDateString, selectedType)
+    links.push(`<${toplistDataHref(selectedDateString, selectedType)}>; rel="alternate"; type="application/json"`)
+  }
+
+  links.push(`<${SITE_ORIGIN}/${locale}${suffix}>; rel="canonical"`)
+  for (const lang of locales) {
+    links.push(`<${SITE_ORIGIN}/${lang}${suffix}>; rel="alternate"; hreflang="${lang}"`)
+  }
+  return links.join(', ')
+}

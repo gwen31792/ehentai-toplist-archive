@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { GET } from '../src/app/api/data/route.ts'
-import { queryToplistItems } from '../src/lib/toplist-data.ts'
+import { queryArchivedToplists, queryToplistItems } from '../src/lib/toplist-data.ts'
+import { pageLinkHeader } from '../src/lib/toplist-links.ts'
 
 function mockGlobal(t, key, value) {
   const original = Object.getOwnPropertyDescriptor(globalThis, key)
@@ -14,9 +15,10 @@ function mockGlobal(t, key, value) {
 }
 
 // 用独立的缓存和 D1 计数区分真正的命中与两次查询恰好返回相同数据。
-function setup(t) {
+function setup(t, cacheName = 'toplist-items-v3') {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-06-15T23:30:00Z') })
-  const raw = t.mock.fn(async () => [[42, 1, null, 'Gallery']])
+  // 缺少详情的 D1 列返回 null，避免 JSON 序列化时字段被当成 undefined 省略。
+  const raw = t.mock.fn(async () => [[42, 1, null, 'Gallery', ...Array(12).fill(null)]])
   const entries = new Map()
   const match = t.mock.fn(async key => entries.get(key)?.clone())
   const put = t.mock.fn(async (key, response) => {
@@ -25,7 +27,7 @@ function setup(t) {
   const writes = []
   mockGlobal(t, 'caches', {
     open: async name => {
-      assert.equal(name, 'toplist-items-v3')
+      assert.equal(name, cacheName)
       return { match, put }
     },
   })
@@ -33,8 +35,40 @@ function setup(t) {
     env: { DB: { prepare: () => ({ bind: () => ({ raw }) }) } },
     ctx: { waitUntil: promise => writes.push(promise) },
   })
-  return { raw, match, put, writes }
+  return { raw, match, put, writes, entries }
 }
+
+test('站点地图在 UTC 零点换键，缓存过期后可发现历史补录', async t => {
+  const { raw, put, writes, entries } = setup(t, 'toplist-sitemap-v1')
+  const rows = [['2026-06-14', 'day']]
+  raw.mock.mockImplementation(async () => rows.slice())
+  assert.deepEqual(await queryArchivedToplists(), rows)
+  await Promise.all(writes)
+  assert.equal(put.mock.calls[0].arguments[1].headers.get('Cache-Control'), 'public, max-age=21600')
+  assert.deepEqual(await queryArchivedToplists(), rows)
+  assert.equal(raw.mock.callCount(), 1)
+
+  t.mock.timers.tick(30 * 60 * 1000)
+  rows.push(['2026-06-15', 'month'])
+  assert.deepEqual(await queryArchivedToplists(), rows)
+  await Promise.all(writes)
+  assert.equal(entries.size, 2)
+  rows.unshift(['2024-01-01', 'year'])
+  entries.clear()
+  assert.deepEqual(await queryArchivedToplists(), rows)
+  assert.equal(raw.mock.callCount(), 3)
+})
+
+test('站点地图不缓存空清单和 D1 错误', async t => {
+  const { raw, put } = setup(t, 'toplist-sitemap-v1')
+  raw.mock.mockImplementationOnce(async () => [])
+  assert.deepEqual(await queryArchivedToplists(), [])
+  raw.mock.mockImplementationOnce(async () => {
+    throw new Error('D1 unavailable')
+  })
+  await assert.rejects(queryArchivedToplists)
+  assert.equal(put.mock.callCount(), 0)
+})
 
 test('页面与 API 按日期和周期复用历史榜单，6 小时有效期只用于内部数据缓存', async t => {
   const { raw, put, writes } = setup(t)
@@ -55,6 +89,23 @@ test('页面与 API 按日期和周期复用历史榜单，6 小时有效期只�
   await queryToplistItems('2026-06-14', 'month')
   await queryToplistItems('2026-06-13', 'day')
   assert.equal(raw.mock.callCount(), 3)
+})
+
+test('中英文引用链接不查 D1，页面和同榜 JSON 共用一次查询', async t => {
+  const { raw, writes } = setup(t)
+  const date = '2026-06-14'
+  const links = ['en', 'zh'].map(locale =>
+    pageLinkHeader(new URL(`https://example.org/${locale}?date=${date}&period_type=year`)),
+  )
+  assert.equal(raw.mock.callCount(), 0)
+  const items = await queryToplistItems(date, 'year')
+  await Promise.all(writes)
+  for (const link of links) {
+    const [, href] = link.match(/<([^>]+)>; rel="alternate"; type="application\/json"/)
+    const response = await GET(new Request(new URL(href, 'https://example.org')))
+    assert.deepEqual(await response.json(), items)
+  }
+  assert.equal(raw.mock.callCount(), 1)
 })
 
 test('UTC 当天 API 拒绝查询，内部查询不读写缓存，跨过午夜后 API 复用昨天的缓存', async t => {

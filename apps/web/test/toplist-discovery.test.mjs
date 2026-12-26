@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { test } from 'node:test'
+
+import { resolveRobots, resolveSitemap } from 'next/dist/build/webpack/loaders/metadata/resolve-route-data.js'
+import { NextRequest } from 'next/server.js'
+
+import { TOPLIST_PERIOD_TYPES } from '@ehentai-toplist-archive/db'
+
+import nextConfig from '../next.config.ts'
+import robots from '../src/app/robots.ts'
+import sitemap, { dynamic } from '../src/app/sitemap.ts'
+import { locales } from '../src/i18n/routing.ts'
+import { toplistDataHref, toplistSearch } from '../src/lib/toplist-links.ts'
+import proxy from '../src/proxy.ts'
+
+const origin = 'https://ehentai-toplist-archive.com'
+const signal = 'search=yes, ai-input=yes, ai-train=yes'
+const description = '</llms.txt>; rel="describedby"; type="text/plain"'
+
+test('robots 只声明一组开放规则，页面和 API 统一发送三个 yes', async () => {
+  const body = resolveRobots(robots())
+  assert.equal(body.trim(), `User-Agent: *\nAllow: /\nContent-Signal: ${signal}\n\nSitemap: ${origin}/sitemap.xml`)
+  const headers = await nextConfig.headers()
+  const api = headers.find(rule => rule.source === '/api/data')
+  assert.ok(api.headers.some(header => header.key === 'Link' && header.value === description))
+  const site = headers.find(rule => rule.source === '/:path*')
+  assert.deepEqual(
+    site.headers.filter(header => header.key === 'Content-Signal'),
+    [{ key: 'Content-Signal', value: signal }],
+  )
+})
+
+test('llms.txt 独立说明政策和查询方法，区分最新日榜和固定历史示例', () => {
+  const body = readFileSync(new URL('../public/llms.txt', import.meta.url), 'utf8')
+  const [intro, latest, example, index] = body.split(/^## /m)
+  const links = section => [...section.matchAll(/^- \[.+?\]\(([^)]+)\)/gm)].map(match => match[1])
+  const date = '2026-12-24'
+  assert.match(intro, /^# E-Hentai Toplist Archive\n\n> /)
+  assert.match(intro, /GET `\/api\/data` requires both `list_date` and `period_type`/)
+  assert.match(intro, /model training and fine-tuning/)
+  assert.doesNotMatch(body, /about#query/)
+  assert.ok(!intro.includes(date))
+  assert.deepEqual(
+    links(latest),
+    locales.map(locale => `${origin}/${locale}`),
+  )
+  assert.match(example, /^Historical toplist example/)
+  assert.deepEqual(links(example), [
+    origin + toplistDataHref(date, 'day'),
+    ...locales.map(locale => `${origin}/${locale}${toplistSearch(date, 'day')}`),
+  ])
+  assert.deepEqual(links(index), [origin + '/sitemap.xml'])
+})
+
+test('动态站点地图通过各年联合索引一次查出非空榜单，跳过无效记录和未开放日期', async t => {
+  assert.equal(dynamic, 'force-dynamic')
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-01-01T23:59:59Z') })
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const template = readFileSync(new URL('../../../packages/db/sql/create-toplist-table.sql', import.meta.url), 'utf8')
+  const years = [2023, 2024, 2025, 2026]
+  for (const year of years) db.exec(template.replaceAll('{YEAR}', String(year)))
+  db.exec(`
+    INSERT INTO toplist_items_2023 VALUES (1,1,'2023-11-14','day',0), (2,7,'2023-11-15','month',NULL);
+    INSERT INTO toplist_items_2024 VALUES (1,1,'2024-02-30','year',0), (2,4,'2024-02-29','day',12);
+    INSERT INTO toplist_items_2025 VALUES (1,1,'2025-01-01','week',0), (2,1,'2024-12-31','year',0);
+    INSERT INTO toplist_items_2026 VALUES (1,1,'2026-12-31','all',0);
+  `)
+  for (const period of TOPLIST_PERIOD_TYPES) {
+    db.prepare("INSERT INTO toplist_items_2024 VALUES (3,1,'2024-02-29',?,10)").run(period)
+  }
+
+  // 用实际生成的 SQL 检查查询计划。新年分区在 1 月 2 日 UTC 零点前不应被访问。
+  const plans = []
+  const prepare = sql => ({
+    bind: (...params) => ({
+      raw: async () => {
+        plans.push(
+          db
+            .prepare('EXPLAIN QUERY PLAN ' + sql)
+            .all(...params)
+            .map(row => row.detail)
+            .join('\n'),
+        )
+        return db
+          .prepare(sql)
+          .all(...params)
+          .map(Object.values)
+      },
+    }),
+  })
+  const context = Symbol.for('__cloudflare-context__')
+  const previous = globalThis[context]
+  globalThis[context] = { env: { DB: { prepare } } }
+  t.after(() => {
+    if (previous === undefined) delete globalThis[context]
+    else globalThis[context] = previous
+  })
+
+  // 检查 Next 实际输出，确保查询串只转义一次、每个规范地址只出现一次。
+  const urls = async () => [...resolveSitemap(await sitemap()).matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1])
+  const paths = [
+    '/about',
+    '?date=2023-11-15&amp;period_type=month',
+    ...TOPLIST_PERIOD_TYPES.map(period => `?date=2024-02-29&amp;period_type=${period}`),
+    '?date=2026-12-31&amp;period_type=all',
+  ]
+  const expected = () => locales.flatMap(locale => paths.map(path => `${origin}/${locale}${path}`))
+  assert.deepEqual(await urls(), expected())
+  assert.equal(plans.length, 1)
+  for (const year of years) assert.ok(plans[0].includes(`USING COVERING INDEX list_date_period_rank_idx_${year}`))
+
+  db.exec(template.replaceAll('{YEAR}', '2027'))
+  db.exec("INSERT INTO toplist_items_2027 VALUES (1,2,'2027-01-01','day',12), (1,1,'2027-01-02','day',10)")
+  t.mock.timers.tick(1000)
+  paths.push('?date=2027-01-01&amp;period_type=day')
+  assert.deepEqual(await urls(), expected())
+  assert.equal(plans.length, 2)
+})
+
+// 模拟只知道根域名、没有 Cookie 或浏览器脚本的客户端。
+function pageLinks(path) {
+  const response = proxy(new NextRequest(origin + path))
+  return response.headers.get('Link').split(', ')
+}
+
+test('根路径重定向和关于页通过 HTTP 响应头提供说明，关于页不附带榜单接口', () => {
+  assert.deepEqual(pageLinks('/'), [description])
+  for (const locale of locales) {
+    assert.deepEqual(pageLinks(`/${locale}/about`), [
+      description,
+      `<${origin}/${locale}/about>; rel="canonical"`,
+      ...locales.map(lang => `<${origin}/${lang}/about>; rel="alternate"; hreflang="${lang}"`),
+    ])
+  }
+})
+
+test('榜单响应头指向实际归档的中英文页面和 JSON，排除分页、筛选等个人参数', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-25T23:59:59Z') })
+  const check = (locale, query, date, period) => {
+    const suffix = `?date=${date}&period_type=${period}`
+    assert.deepEqual(pageLinks(`/${locale}${query}`), [
+      description,
+      `</api/data?list_date=${date}&period_type=${period}>; rel="alternate"; type="application/json"`,
+      `<${origin}/${locale}${suffix}>; rel="canonical"`,
+      ...locales.map(lang => `<${origin}/${lang}${suffix}>; rel="alternate"; hreflang="${lang}"`),
+    ])
+  }
+  for (const locale of locales) {
+    for (const period of TOPLIST_PERIOD_TYPES) {
+      check(locale, `?date=2024-02-29&period_type=${period}&page=2&tag=test`, '2024-02-29', period)
+    }
+    check(locale, '?date=2024-02-30&period_type=month', '2026-12-24', 'month')
+    check(locale, '?date=2023-11-15&period_type=week', '2023-11-15', 'day')
+    check(locale, '', '2026-12-24', 'day')
+  }
+  t.mock.timers.tick(1000)
+  check('zh', '', '2026-12-25', 'day')
+})
