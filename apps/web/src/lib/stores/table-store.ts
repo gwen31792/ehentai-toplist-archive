@@ -166,7 +166,12 @@ export const useTableStore = create<TableState>()(
     }),
     {
       name: 'data-table-store',
-      storage: createJSONStorage(() => localStorage),
+      // 访问 localStorage 被拒绝时，仍让 persist 用首屏 Cookie 完成初始化，避免整页挂载失败。
+      storage: createJSONStorage(() => localStorage) ?? {
+        getItem: () => null,
+        setItem: () => undefined,
+        removeItem: () => undefined,
+      },
       partialize: state => pickTablePreferences(state),
       onRehydrateStorage: () => state => {
         if (state) {

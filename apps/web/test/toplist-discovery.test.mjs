@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 
 import { resolveRobots, resolveSitemap } from 'next/dist/build/webpack/loaders/metadata/resolve-route-data.js'
+import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server.js'
 import { NextRequest } from 'next/server.js'
 
 import { TOPLIST_PERIOD_TYPES } from '@ehentai-toplist-archive/db'
@@ -13,7 +14,7 @@ import robots from '../src/app/robots.ts'
 import sitemap, { dynamic } from '../src/app/sitemap.ts'
 import { locales } from '../src/i18n/routing.ts'
 import { toplistDataHref, toplistSearch } from '../src/lib/toplist-links.ts'
-import proxy from '../src/proxy.ts'
+import proxy, { config } from '../src/proxy.ts'
 
 const origin = 'https://ehentai-toplist-archive.com'
 const signal = 'search=yes, ai-input=yes, ai-train=yes'
@@ -120,14 +121,52 @@ test('动态站点地图通过各年联合索引一次查出非空榜单，跳�
   assert.equal(plans.length, 2)
 })
 
+test('语言代理匹配根路径和页面，跳过 API 和根目录文件', () => {
+  const matches = url => unstable_doesMiddlewareMatch({ config, nextConfig, url })
+  for (const path of ['/', '/?date=2024-02-29&period_type=year&page=2', '/about', '/en', '/zh/about']) {
+    assert.equal(matches(path), true, path)
+  }
+  for (const path of ['/api/data?list_date=2024-02-29&period_type=year', '/llms.txt', '/robots.txt', '/sitemap.xml']) {
+    assert.equal(matches(path), false, path)
+  }
+})
+
+test('根路径按 Cookie、浏览器语言权重和默认语言依次选择，307 保留查询串和说明链接', () => {
+  const query = '?date=2024-02-29&period_type=year&page=2'
+  const weighted = { 'Accept-Language': 'zh;q=0.2,en;q=0.9' }
+  for (const [search, headers, locale] of [
+    ['', {}, 'en'],
+    [query, weighted, 'en'],
+    [query, { ...weighted, Cookie: 'NEXT_LOCALE=zh' }, 'zh'],
+    [query, { 'Accept-Language': 'zh-CN', 'Cookie': 'NEXT_LOCALE=invalid' }, 'zh'],
+  ]) {
+    const response = proxy(new NextRequest(origin + '/' + search, { headers }))
+    assert.equal(response.status, 307)
+    assert.equal(response.headers.get('Location'), `${origin}/${locale}${search}`)
+    assert.equal(response.headers.get('Link'), description)
+  }
+})
+
+test('显式语言优先于 Cookie，更新语言偏好并将有效期设为一年', () => {
+  const url = origin + '/en?date=2024-02-29&period_type=year&page=2'
+  const headers = { 'Cookie': 'NEXT_LOCALE=zh', 'Accept-Language': 'zh' }
+  const response = proxy(new NextRequest(url, { headers }))
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('Location'), null)
+  const cookie = response.cookies.get('NEXT_LOCALE')
+  assert.equal(cookie.value, 'en')
+  assert.equal(cookie.maxAge, 365 * 24 * 60 * 60)
+  assert.equal(cookie.path, '/')
+  assert.deepEqual(response.headers.get('Link').split(', '), pageLinks('/en?date=2024-02-29&period_type=year'))
+})
+
 // 模拟只知道根域名、没有 Cookie 或浏览器脚本的客户端。
 function pageLinks(path) {
   const response = proxy(new NextRequest(origin + path))
   return response.headers.get('Link').split(', ')
 }
 
-test('根路径重定向和关于页通过 HTTP 响应头提供说明，关于页不附带榜单接口', () => {
-  assert.deepEqual(pageLinks('/'), [description])
+test('关于页通过 HTTP 响应头提供说明，不附带榜单接口', () => {
   for (const locale of locales) {
     assert.deepEqual(pageLinks(`/${locale}/about`), [
       description,

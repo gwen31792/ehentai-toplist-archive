@@ -3,7 +3,6 @@ import { notFound } from 'next/navigation'
 import { NextIntlClientProvider, hasLocale } from 'next-intl'
 import { setRequestLocale } from 'next-intl/server'
 
-import requestConfig from '@/i18n/request'
 import { routing } from '@/i18n/routing'
 
 type Props = {
@@ -24,11 +23,5 @@ export default async function LocaleLayout({ children, params }: Props) {
 
   setRequestLocale(locale)
 
-  const { messages } = await requestConfig({ requestLocale: Promise.resolve(locale) })
-
-  return (
-    <NextIntlClientProvider locale={locale} messages={messages}>
-      {children}
-    </NextIntlClientProvider>
-  )
+  return <NextIntlClientProvider>{children}</NextIntlClientProvider>
 }

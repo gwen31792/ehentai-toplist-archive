@@ -6,7 +6,7 @@ import { Languages } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 
 import { PendingStatusBadge } from '@/components/pending-status-badge'
-import { locales } from '@/i18n/routing'
+import { localeCookie, locales, type Locale } from '@/i18n/routing'
 import { usePathname, useRouter } from '@/lib/navigation'
 
 export function LanguageSelector() {
@@ -26,13 +26,13 @@ export function LanguageSelector() {
     setIsOpen(open => !open)
   }
 
-  const selectLanguage = (locale: string) => {
+  const selectLanguage = (locale: Locale) => {
     setIsOpen(false)
     if (isPending || locale === currentLocale) {
       return
     }
 
-    // usePathname 不含查询参数，切换语言时需保留当前榜单的日期和周期。
+    // usePathname 不含查询参数，保留当前榜单、页码和其他查询参数。
     startTransition(() => {
       router.replace({ pathname, query: window.location.search }, { locale })
     })
@@ -51,12 +51,19 @@ export function LanguageSelector() {
     }
   }, [])
 
-  // 当 locale 变化时，存储用户偏好
   useEffect(() => {
-    // Store user's language preference in both localStorage and cookie
-    // 使用 next-intl 官方默认的 cookie 键名 NEXT_LOCALE
-    localStorage.setItem('preferred-language', currentLocale)
-    document.cookie = `NEXT_LOCALE=${currentLocale}; path=/; max-age=${60 * 60 * 24 * 365}` // 1 year
+    // 首次访问的语言与浏览器偏好一致时，next-intl 可能没有写 Cookie。
+    const { name, path, maxAge, sameSite } = localeCookie
+    const preference = `${name}=${currentLocale}`
+    if (!document.cookie.split('; ').includes(preference)) {
+      document.cookie = `${preference}; path=${path}; max-age=${maxAge}; SameSite=${sameSite}`
+    }
+
+    try {
+      localStorage.setItem('preferred-language', currentLocale)
+    } catch {
+      // 禁用本地存储时仍可通过 URL 和 Cookie 切换语言。
+    }
   }, [currentLocale])
 
   const languageNames = {
@@ -84,7 +91,7 @@ export function LanguageSelector() {
               onClick={() => selectLanguage(locale)}
               disabled={isPending}
             >
-              {languageNames[locale as keyof typeof languageNames]}
+              {languageNames[locale]}
             </button>
           ))}
         </div>

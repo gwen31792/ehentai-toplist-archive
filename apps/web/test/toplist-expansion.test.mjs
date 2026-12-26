@@ -265,19 +265,34 @@ test('布局菜单顺序与画稿一致，旧偏好和无效布局回退到 Arch
   }
 })
 
-test('客户端优先恢复本地页长，切换榜单时保留布局、页长及原有列设置', async t => {
-  const storage = new Map([['data-table-store', JSON.stringify({ state: { pageSize: 10 }, version: 0 })]])
+// Zustand 在模块初始化时绑定 storage，各场景单独加载 Store，避免影响表格首屏测试。
+function mockLocalStorage(t, get) {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
-  Object.defineProperty(globalThis, 'localStorage', {
-    configurable: true,
-    value: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
-  })
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get })
   t.after(() => {
     if (original) Object.defineProperty(globalThis, 'localStorage', original)
     else delete globalThis.localStorage
   })
+}
 
-  // Zustand 在模块初始化时绑定 storage，单独加载测试实例，避免影响表格首屏测试。
+test('本地存储被禁用时仍能完成表格初始化，重新挂载时保留 Cookie 指定的页长', async t => {
+  mockLocalStorage(t, () => {
+    throw new DOMException('Storage disabled', 'SecurityError')
+  })
+  const { hydrateTableStoreOnce, useTableStore } = await import('../src/lib/stores/table-store.ts?disabled')
+  await hydrateTableStoreOnce(normalizeTablePreferences({ pageSize: 10 }))
+  await hydrateTableStoreOnce(defaultTablePreferences)
+  assert.equal(useTableStore.getState().hasHydrated, true)
+  assert.equal(useTableStore.getState().pageSize, 10)
+})
+
+test('客户端优先恢复本地页长，切换榜单时保留布局、页长及原有列设置', async t => {
+  const storage = new Map([['data-table-store', JSON.stringify({ state: { pageSize: 10 }, version: 0 })]])
+  mockLocalStorage(t, () => ({
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+  }))
+
   const { hydrateTableStoreOnce, useTableStore } = await import('../src/lib/stores/table-store.ts?hydration')
   const initial = normalizeTablePreferences({
     layout: 'Compact',

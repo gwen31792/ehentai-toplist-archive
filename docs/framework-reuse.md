@@ -2,10 +2,12 @@
 
 **第一项已发布并通过生产验收。** Crawler 使用 GitHub 固定地址匿名下载标签翻译，临时下载失败时由现有队列延迟重试一次。无需个人访问令牌（PAT）、新队列、额外定时任务或重试库。
 
+**第二项已发布并通过生产验收。** Web 的语言检测和重定向统一由 next-intl 处理。
+
 2026-12-26 审查，代码基线 `d53feda`。以下记录审查结论、实施进度和验收方法。新对话可以直接指定其中一项。先核对当前实现，完成后在这里勾选进度，记录验证结果及未覆盖的场景。
 
 - [x] [第一项　简化标签翻译下载](#简化标签翻译下载)
-- [ ] [第二项　统一语言路由](#统一语言路由)
+- [x] [第二项　统一语言路由](#统一语言路由)
 - [ ] [第三项　防止旧预览图覆盖新尺寸](#防止旧预览图覆盖新尺寸)
 - [ ] [第四项　集中管理表格偏好](#集中管理表格偏好)
 
@@ -54,17 +56,20 @@ https://github.com/EhTagTranslation/Database/releases/latest/download/db.text.js
 
 ## 统一语言路由
 
-[根页面](../apps/web/src/app/page.tsx)手动解析 `Accept-Language`，忽略权重，跳转时丢弃查询串。正常请求先经过 [proxy.ts](../apps/web/src/proxy.ts)，已有的 [next-intl 中间件](https://next-intl.dev/docs/routing/middleware)能处理语言优先级和重定向。这里的风险是两套逻辑产生不同结果。
+[语言代理](../apps/web/src/proxy.ts)统一使用 [next-intl 中间件](https://next-intl.dev/docs/routing/middleware)选择语言。显式路径优先，其次是有效的 `NEXT_LOCALE`、按权重匹配的 `Accept-Language`，最后回退到英文。根路径的 307 重定向保留完整查询串。已删除手动解析请求头的根页面。
 
-1. 先验证根路径的匹配和重定向，再移除重复解析。保留代理对 [HTTP 发现链接](../apps/web/src/lib/toplist-links.ts)的追加，以及 [routing.ts](../apps/web/src/i18n/routing.ts) 中的 `alternateLinks: false`，避免自动生成的链接丢失榜单参数。
-2. [语言布局](../apps/web/src/app/%5Blocale%5D/layout.tsx)保留语言合法性检查和 `setRequestLocale`，让服务端渲染的 `NextIntlClientProvider` [继承请求配置](https://next-intl.dev/docs/usage/configuration#nextintlclientprovider)，去掉对 `requestConfig` 的手动调用。
-3. [语言选择器](../apps/web/src/components/language-selector.tsx)沿用本地化导航和完整查询串。用 [`localeCookie`](https://next-intl.dev/docs/routing/configuration#localecookie) 配置一年有效期。next-intl 在浏览器首选语言与页面一致时可能不写 Cookie，仍须满足仓库的 `NEXT_LOCALE` 和 `preferred-language` 双写约定。只为未覆盖的情况保留补写，禁用本地存储时仍能切换语言。
+[路由配置](../apps/web/src/i18n/routing.ts)保留 `alternateLinks: false`，代理继续追加[发现链接](../apps/web/src/lib/toplist-links.ts)。[语言布局](../apps/web/src/app/%5Blocale%5D/layout.tsx)检查语言是否合法，调用 `setRequestLocale` 后，服务端的 `NextIntlClientProvider` 直接[继承请求配置](https://next-intl.dev/docs/usage/configuration#nextintlclientprovider)。
 
-**验收**　扩展[发现入口测试](../apps/web/test/toplist-discovery.test.mjs)，同时验证 `Location` 和 `Link`。用构建后的 Web 复核根路由，单独调用代理无法验证删去根页面后的实际路由行为。
+[语言选择器](../apps/web/src/components/language-selector.tsx)通过本地化导航切换语言并保留完整查询串。[`localeCookie`](https://next-intl.dev/docs/routing/configuration#localecookie) 将有效期设为一年。浏览器首选语言与页面一致时，next-intl 可能不写 Cookie。选择器只在 Cookie 缺失或与当前语言不符时补写，并独立尝试将偏好存入 `localStorage` 的 `preferred-language`。
 
-- 无 Cookie 且 `Accept-Language: zh;q=0.2,en;q=0.9` 时，根路径跳到英文。设置 `NEXT_LOCALE=zh` 后优先中文，显式访问 `/en` 仍显示英文。
-- 根路径带 `?date=2024-02-29&period_type=year&page=2` 时，重定向和手动切换语言均保留三项参数。整榜 canonical 和 hreflang 排除页码，JSON 链接仍指向同榜。
-- 复核[已上线的发现规则](agent-readiness.md#让助手从首页找到历史榜单)。根路径 307 仍提供查询说明，关于页无榜单 JSON 链接，API 和根目录文件不发生语言跳转。保持界面不变。
+### 语言路由验收（2026-12-26）
+
+- **自动检查**　Web 47 项测试、lint、类型检查、生产构建、全仓格式检查和 `git diff --check` 通过。[发现入口测试](../apps/web/test/toplist-discovery.test.mjs)覆盖代理匹配范围、`Location`、`Link` 和 Cookie 有效期。
+- **本地 OpenNext 预览**　关闭远程绑定，使用 45 条模拟记录。删除根页面后，17 个 HTTP 请求均符合预期。无 Cookie 且 `Accept-Language: zh;q=0.2,en;q=0.9` 时，根路径跳到英文。设置 `NEXT_LOCALE=zh` 后优先中文，显式访问 `/en` 仍显示英文。
+- **[发现规则](agent-readiness.md#让助手从首页找到历史榜单)**　根路径 307 保留查询说明，整榜 canonical 和 hreflang 排除页码，JSON 链接指向同榜。关于页无榜单 JSON 链接，API、`llms.txt`、`robots.txt`、`sitemap.xml` 和 `favicon.ico` 均未发生语言跳转。
+- **Chrome**　6 组中英文往返和刷新检查通过，覆盖首次补写、已有 Cookie、禁用存储、拒绝写入、重复及编码参数和关于页。根路径跳转和手动切换均保留 `?date=2024-02-29&period_type=year&page=2`，显示第 21–40 名。英文榜单在 1280×900 下的截图与修改前一致。
+- **生产发布**　北京时间 19:35，Web v79（`a24d452b-22c6-4c54-8c44-08c55be4a73b`）承接 100% 流量，DB 和 ASSETS 绑定不变。12 项 HTTP 检查通过，中英文榜单和关于页的 `BUILD_ID` 与本次构建一致。
+- **线上 Chrome**　正常及禁用 `localStorage` 两种情况下，中英文往返切换和刷新均保留 2024-02-29 年榜第 2 页，排名和画廊 ID 与 API 的第 21–40 条一致，语言 Cookie 有效期为一年。验收时屏蔽了图片和站外请求。OpenNext 构建仍提示 Node.js 中间件支持处于实验阶段。
 
 ## 防止旧预览图覆盖新尺寸
 
@@ -82,9 +87,9 @@ https://github.com/EhTagTranslation/Database/releases/latest/download/db.text.js
 
 ## 集中管理表格偏好
 
-[表格 Store](../apps/web/src/lib/stores/table-store.ts)的 8 个设置方法分别写 Cookie，[DataTable](../apps/web/src/components/data-table.tsx)再逐项决定使用服务端还是客户端的值。优先解决两个已复现的问题。
+[表格 Store](../apps/web/src/lib/stores/table-store.ts)的 8 个设置方法分别写 Cookie，[DataTable](../apps/web/src/components/data-table.tsx)再逐项决定使用服务端还是客户端的值。为保证禁用存储时仍能切换语言，第二项已为第一种情况添加空存储回退和[回归测试](../apps/web/test/toplist-expansion.test.mjs)。后续重构需保留这项行为。
 
-| 模拟条件 | 当前行为 | 验收结果 |
+| 模拟条件 | 审查时的行为 | 验收结果 |
 | --- | --- | --- |
 | 访问 `localStorage` 时抛出异常 | `persist` 不可用，读取 `hasHydrated()` 报错 | 首屏按 Cookie 或默认值显示，本次会话仍可操作 |
 | Cookie 保存每页 10 条，`data-table-store` 是损坏的 JSON | 恢复标记一直为假，改为 100 条后页面仍用 10 条 | 保留初始 10 条，手动改为 100 条立即生效 |
