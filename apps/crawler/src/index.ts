@@ -1,4 +1,8 @@
-import { CRAWL_TAGS_TRANSLATION_MESSAGE, handleTagsTranslationCrawling } from './crawl-tags-translation'
+import {
+  CRAWL_TAGS_TRANSLATION_MESSAGE,
+  handleTagsTranslationCrawling,
+  RetryableTagDownloadError,
+} from './crawl-tags-translation'
 import { handleSyncPreviewAssets, SYNC_PREVIEW_ASSETS_MESSAGE } from './preview-assets'
 import {
   BACKOFF_SECONDS,
@@ -24,7 +28,7 @@ export default {
         await startToplistPlan(env, controller.scheduledTime)
         break
       case '0 13 * * 1':
-        // 每周一 13 点执行的任务
+        // Cloudflare 的星期编号从周日（1）开始，每周日 UTC 13:00 同步。
         await env.QUEUE.send(CRAWL_TAGS_TRANSLATION_MESSAGE)
         break
       case '15 * * * *':
@@ -85,6 +89,17 @@ export default {
           try {
             await handleTagsTranslationCrawling(env)
           } catch (error) {
+            // 只重投原消息一次，跳过本次 ack 后继续处理同批任务。
+            if (message.attempts === 1 && error instanceof RetryableTagDownloadError) {
+              const { delaySeconds } = error
+              console.warn('Retrying tags translation download.', {
+                id: message.id,
+                reason: error.message,
+                delaySeconds,
+              })
+              message.retry({ delaySeconds })
+              continue
+            }
             console.error('Failed to process tags translation crawling queue message.', error)
           }
           break

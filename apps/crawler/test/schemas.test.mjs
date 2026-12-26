@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import {
-  galleryDetailsSchema,
-  githubReleaseSchema,
-  parsedGallerySchema,
-  parsedToplistItemSchema,
-} from '../src/schemas.ts'
+import { galleryDetailsSchema, parsedGallerySchema, parsedToplistItemSchema } from '../src/schemas.ts'
 
 const gallery = {
   gallery_id: 101,
@@ -63,23 +58,5 @@ test('预览图使用 ehgt.org 的 HTTPS 链接，详情缺图时跳过占位值
   for (const url of ['data:,test', 'http://ehgt.org/a', 'https://ehgt.org.example.org/a', 'https://user@ehgt.org/a']) {
     assert.equal(parsedGallerySchema.safeParse({ ...gallery, preview_url: url }).success, false, url)
     assert.equal(galleryDetailsSchema.safeParse({ ...details, previewUrl: url }).success, false, url)
-  }
-})
-
-test('Release 只接受指定仓库中与资源名相符的 HTTPS 下载地址', () => {
-  const valid = 'https://github.com/EhTagTranslation/Database/releases/download/v1/db.text.json'
-  for (const url of [
-    'mailto:test@example.org',
-    valid.replace('https:', 'http:'),
-    valid.replace('github.com', 'github.com:8080'),
-    valid.replace('github.com', 'user@github.com'),
-    valid.replace('EhTagTranslation', 'other'),
-    valid.replace('releases/download', 'blob'),
-    valid.replace('db.text.json', 'db.full.json'),
-  ]) {
-    const response = { assets: [{ name: 'db.text.json', browser_download_url: url }] }
-    const result = githubReleaseSchema.safeParse(response)
-    assert.equal(result.success, false, url)
-    assert.deepEqual(result.error.issues[0].path, ['assets', 0, 'browser_download_url'])
   }
 })

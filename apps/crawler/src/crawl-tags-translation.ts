@@ -1,159 +1,98 @@
 import { Cloudflare } from 'cloudflare'
 import { z } from 'zod'
 
-import { githubReleaseSchema, tagDbSchema } from './schemas'
+import { tagDbSchema } from './schemas'
 import { NAMESPACE_ABBREVIATIONS } from './utils'
 
 export const CRAWL_TAGS_TRANSLATION_MESSAGE = 'crawl-tags-translation'
 
-/**
- * 处理 tags 中文翻译的爬取任务
- * 从 GitHub 仓库 EhTagTranslation/Database 的最新 release 获取 db.text.json
- * 并将数据保存到 Cloudflare KV
- */
+const TAG_DB_URL = 'https://github.com/EhTagTranslation/Database/releases/latest/download/db.text.json'
+const RETRY_DELAY_SECONDS = 5 * 60
+const MAX_QUEUE_DELAY_SECONDS = 24 * 60 * 60
+
+// 只有下载阶段的临时故障可以重投。KV 同步报错时可能已经写入了部分批次。
+export class RetryableTagDownloadError extends Error {
+  constructor(
+    message: string,
+    readonly delaySeconds = RETRY_DELAY_SECONDS,
+  ) {
+    super(message)
+  }
+}
+
+function retryAfterSeconds(header: string): number {
+  if (/^\d+$/.test(header)) return Number(header)
+
+  // 限定 HTTP 日期格式，避免把负数解析为年份。两种旧格式中，asctime 没写时区也按 UTC 处理。
+  const asctime = /^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4}$/.test(header)
+  const rfc850 = /^[A-Z][a-z]+day, \d\d-[A-Z][a-z]{2}-\d\d \d\d:\d\d:\d\d GMT$/.test(header)
+  const date = new Date(asctime ? `${header} GMT` : header)
+  if (!Number.isFinite(date.getTime()) || (!asctime && !rfc850 && date.toUTCString() !== header)) return 0
+  return Math.ceil((date.getTime() - Date.now()) / 1000)
+}
+
+function downloadHttpError(response: Response): Error {
+  const { status } = response
+  const message = `Failed to download db.text.json: HTTP ${status}`
+  if (status !== 429 && (status < 500 || status >= 600)) return new Error(message)
+
+  const requested = retryAfterSeconds(response.headers.get('Retry-After')?.trim() ?? '')
+  // 不能把上游要求的等待时间截短到队列上限。
+  if (requested > MAX_QUEUE_DELAY_SECONDS) {
+    return new Error(`${message}. Retry-After (${requested}s) exceeds queue delay limit.`)
+  }
+  return new RetryableTagDownloadError(message, Math.max(RETRY_DELAY_SECONDS, requested))
+}
+
 export async function handleTagsTranslationCrawling(env: Env): Promise<void> {
-  const keyValuePairs = await fetchTagsTranslationDb(env)
+  const keyValuePairs = await fetchTagsTranslationDb()
   await saveToCloudflareKV(env, keyValuePairs)
 }
 
-/**
- * 获取标签翻译数据库
- * @returns 返回 key-value pairs 数组，每个对象包含 key 和 value 字段
- */
-export async function fetchTagsTranslationDb(env: Env): Promise<Array<{ key: string; value: string }>> {
-  console.log('Tags translation crawling task started.')
-
-  const githubPat = env.GITHUB_PAT
-  if (!githubPat) {
-    const error = 'GITHUB_PAT environment variable is not set'
-    console.error(error)
-    throw new Error(error)
-  }
-
+export async function fetchTagsTranslationDb(): Promise<Array<{ key: string; value: string }>> {
+  // GitHub 自动重定向到最新附件。请求和读取正文共用同一个超时，错误响应无需读取正文。
+  const signal = AbortSignal.timeout(30_000)
+  let response: Response
+  let json: unknown
   try {
-    // 获取最新的 release 信息
-    const releaseResponse = await fetch('https://api.github.com/repos/EhTagTranslation/Database/releases/latest', {
-      headers: {
-        'Authorization': `Bearer ${githubPat}`,
-        'Accept': 'application/vnd.github+json',
-        'User-Agent': 'ehentai-toplist-archive-crawler',
-      },
+    response = await fetch(TAG_DB_URL, {
+      headers: { 'User-Agent': 'ehentai-toplist-archive-crawler' },
+      redirect: 'follow',
+      signal,
     })
-
-    if (!releaseResponse.ok) {
-      const errorText = await releaseResponse.text()
-      console.error('Failed to fetch latest release:', errorText)
-      throw new Error(`Failed to fetch latest release: ${errorText}`)
-    }
-
-    const releaseJson = await releaseResponse.json()
-    const releaseResult = githubReleaseSchema.safeParse(releaseJson)
-
-    if (!releaseResult.success) {
-      const error = `Invalid GitHub release response: ${z.prettifyError(releaseResult.error)}`
-      console.error(error, releaseResult.error)
-      throw new Error(error)
-    }
-
-    const releaseData = releaseResult.data
-
-    // 查找 db.text.json 文件
-    const dbTextAsset = releaseData.assets.find(asset => asset.name === 'db.text.json')
-    if (!dbTextAsset) {
-      const error = 'db.text.json not found in latest release assets'
-      console.error(error)
-      throw new Error(error)
-    }
-
-    console.log('Found db.text.json at:', dbTextAsset.browser_download_url)
-
-    // 公开的 Release 文件无需认证，仅在上面的 GitHub API 请求中使用令牌。
-    const tagDbResponse = await fetch(dbTextAsset.browser_download_url, {
-      headers: {
-        'Accept': 'application/json',
-        'User-Agent': 'ehentai-toplist-archive-crawler',
-      },
-    })
-
-    if (!tagDbResponse.ok) {
-      const errorText = await tagDbResponse.text()
-      console.error('Failed to download db.text.json:', errorText)
-      throw new Error(`Failed to download db.text.json: ${errorText}`)
-    }
-
-    const tagDbJson = await tagDbResponse.json()
-    const tagDbResult = tagDbSchema.safeParse(tagDbJson)
-
-    if (!tagDbResult.success) {
-      const error = `Invalid tag database response: ${z.prettifyError(tagDbResult.error)}`
-      console.error(error, tagDbResult.error)
-      throw new Error(error)
-    }
-
-    const tagDb = tagDbResult.data
-    console.log('Successfully downloaded db.text.json')
-
-    // 提取所有 key-value pairs (使用 flatMap 优化性能)
-    // 排除 namespace 为 'rows' 的对象
-    const keyValuePairs = tagDb.data
-      .filter(item => item.namespace !== 'rows')
-      .flatMap(item => {
-        const namespace = item.namespace
-        const prefix = NAMESPACE_ABBREVIATIONS[namespace] ?? namespace
-
-        return Object.entries(item.data).map(([key, obj]) => ({
-          key: `${prefix}:${key}`,
-          value: obj.name,
-        }))
-      })
-
-    console.log('Extracted key-value pairs count:', keyValuePairs.length)
-    console.log('Sample pairs:', keyValuePairs.slice(0, 5))
-
-    // 检查是否有相同的 key 但不同的 value
-
-    // 优化：使用 reduce 构建 Map，避免重复查询
-    const keyMap = keyValuePairs.reduce((map, pair) => {
-      const existing = map.get(pair.key)
-      if (existing) {
-        existing.push(pair.value)
-      } else {
-        map.set(pair.key, [pair.value])
-      }
-      return map
-    }, new Map<string, string[]>())
-
-    // 优化：filter 和 map 中复用 Set，避免重复创建
-    const duplicateKeys = Array.from(keyMap.entries())
-      .map(([key, values]) => {
-        const uniqueValues = new Set(values)
-        return { key, values, uniqueValuesSet: uniqueValues }
-      })
-      .filter(item => item.uniqueValuesSet.size > 1)
-      .map(item => ({ key: item.key, values: Array.from(item.uniqueValuesSet) }))
-
-    if (duplicateKeys.length > 0) {
-      console.log('⚠️ Found duplicate keys with different values:', duplicateKeys.length)
-      console.log('Examples:', duplicateKeys.slice(0, 10))
-
-      // 创建冲突 key 的 Set 用于快速查找
-      const conflictingKeys = new Set(duplicateKeys.map(item => item.key))
-
-      // 过滤掉所有冲突的 key
-      const filteredPairs = keyValuePairs.filter(pair => !conflictingKeys.has(pair.key))
-
-      console.log(`Removed ${keyValuePairs.length - filteredPairs.length} conflicting entries`)
-      console.log(`Final key-value pairs count: ${filteredPairs.length}`)
-
-      return filteredPairs
-    } else {
-      console.log('✓ No duplicate keys with different values found')
-      return keyValuePairs
-    }
+    if (response.ok) json = await response.json()
   } catch (error) {
-    console.error('Error in fetchTagsTranslationDb:', error)
-    throw error
+    if (error instanceof SyntaxError) throw new Error('Invalid JSON in db.text.json')
+    throw new RetryableTagDownloadError(
+      `Failed to download db.text.json: ${signal.aborted ? 'timeout' : 'network error'}`,
+    )
   }
+  if (!response.ok) {
+    // 释放连接供同批后续任务使用。即使取消失败，仍按收到的 HTTP 状态决定是否重试。
+    await response.body?.cancel().catch(() => undefined)
+    throw downloadHttpError(response)
+  }
+
+  const result = tagDbSchema.safeParse(json)
+  if (!result.success) throw new Error(`Invalid tag database response: ${z.prettifyError(result.error)}`)
+
+  const pairs = result.data.data
+    .filter(item => item.namespace !== 'rows')
+    .flatMap(({ namespace, data }) => {
+      const prefix = NAMESPACE_ABBREVIATIONS[namespace] ?? namespace
+      return Object.entries(data).map(([key, obj]) => ({ key: `${prefix}:${key}`, value: obj.name }))
+    })
+
+  // 缩写后同一个键可能对应多种译文，全部跳过以保留 KV 中已有的值。
+  const translations = new Map<string, string>()
+  const conflicts = new Set<string>()
+  for (const { key, value } of pairs) {
+    if (translations.has(key) && translations.get(key) !== value) conflicts.add(key)
+    translations.set(key, value)
+  }
+  if (!conflicts.size) return pairs
+  console.warn('Skipping conflicting translations.', { count: conflicts.size })
+  return pairs.filter(pair => !conflicts.has(pair.key))
 }
 
 /**

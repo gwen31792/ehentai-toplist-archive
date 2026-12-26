@@ -37,7 +37,6 @@ export default defineConfig({
       FETCH_DO: bindings.durableObject({ worker: name, exportName: 'FetchProxy' }),
       IPB_MEMBER_ID: bindings.secret(),
       STAR: bindings.secret(),
-      GITHUB_PAT: bindings.secret(),
       CLOUDFLARE_API_TOKEN: bindings.secret(),
       CLOUDFLARE_ACCOUNT_ID: bindings.secret(),
       KV_NAMESPACE_ID: bindings.secret(),

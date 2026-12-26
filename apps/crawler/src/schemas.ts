@@ -141,27 +141,6 @@ export const galleryDetailsSchema = z.object({
   previewUrl: galleryPreviewSchema.nullable().transform(value => (value === 'unavailable' ? null : value)),
 })
 
-// =============================================================================
-// GitHub API 响应 Schemas
-// =============================================================================
-
-// 一个 Release 包含多种格式。按每个资源自己的文件名校验，下载时再选择 db.text.json。
-const releaseAssetSchema = z
-  .object({
-    name: z.string(),
-    browser_download_url: z.httpUrl(),
-  })
-  .refine(
-    ({ name, browser_download_url }) => {
-      const url = parseSiteUrl(browser_download_url, 'https://github.com')
-      const asset = url?.pathname.match(/^\/EhTagTranslation\/Database\/releases\/download\/[^/]+\/([^/]+)$/)
-      return asset?.[1] === name
-    },
-    { path: ['browser_download_url'], message: 'Expected a matching EhTagTranslation/Database release asset URL' },
-  )
-
-export const githubReleaseSchema = z.object({ assets: z.array(releaseAssetSchema) })
-
 /**
  * EhTagTranslation db.text.json 文件结构验证
  */
@@ -187,5 +166,4 @@ export type ParsedGallery = z.infer<typeof parsedGallerySchema>
 export type ParsedToplistItem = z.infer<typeof parsedToplistItemSchema>
 export type CrawlResult = z.infer<typeof crawlResultSchema>
 export type GalleryDetails = z.infer<typeof galleryDetailsSchema>
-export type GithubRelease = z.infer<typeof githubReleaseSchema>
 export type TagDb = z.infer<typeof tagDbSchema>
