@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 
 import Image from 'next/image'
 import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
 
 import {
   useReactTable,
@@ -16,6 +17,7 @@ import {
 import { useLocale, useTranslations } from 'next-intl'
 
 import { ClickableHoverCard } from '@/components/clickable-hover-card'
+import { GalleryCategory } from '@/components/gallery-details'
 import { GalleryLayouts } from '@/components/gallery-layouts'
 import { ImageWithSkeleton } from '@/components/image-with-skeleton'
 import { TableHeaderControls } from '@/components/table-header-controls'
@@ -24,6 +26,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { getGalleryHref, validPreviewUrl, validTorrentsUrl } from '@/lib/gallery-url'
 import { hydrateTableStoreOnce, useTableStore } from '@/lib/stores/table-store'
 import { buildColumnFilters, filterTags, filterType, splitTags } from '@/lib/table-filters'
+import { getListPageParam, type ListParams, parsePageInput, writePage } from '@/lib/table-pagination'
 import { type TablePreferences } from '@/lib/table-preferences'
 import { areAllAndOnlyCurrentItemsSelected, getSelectedCurrentItems } from '@/lib/table-tag-selection'
 import { QueryResponseItem } from '@/lib/types'
@@ -31,6 +34,7 @@ import { cn } from '@/lib/utils'
 
 interface DataTableProps {
   data: QueryResponseItem[]
+  listParams: ListParams
   initialPreferences: TablePreferences
 }
 
@@ -104,11 +108,20 @@ function getLocalizedTags(item: QueryResponseItem, locale: string): string {
   return item.tags?.trim() || ''
 }
 
-export function DataTable({ data, initialPreferences }: DataTableProps) {
+// 只在用户更改筛选时回到第一页，避免恢复本地偏好时覆盖 URL 指定的页码。
+function resetPageOnChange<T>(change: (value: T) => void) {
+  return (value: T) => {
+    change(value)
+    writePage(1, 'replace')
+  }
+}
+
+export function DataTable({ data, listParams, initialPreferences }: DataTableProps) {
   const t = useTranslations('components.dataTable')
   const locale = useLocale()
   const tableViewportRef = useRef<HTMLDivElement>(null)
-  const [pageIndex, setPageIndex] = useState(0)
+  const pageParam = getListPageParam(useSearchParams(), listParams)
+  const [quickType, setQuickType] = useState<string | null>(null)
   const tagFilterMode = useTableStore(s => s.tagFilterMode)
   const setTagFilterMode = useTableStore(s => s.setTagFilterMode)
 
@@ -196,17 +209,14 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
     setTypeSelectionIntent,
     setPreserveTypeSelection,
   )
-  const selectedTags = tags.selected
-  const allCurrentTagsSelected = tags.filter === null
+  const highlightedTags = effectiveTagFilterMode === 'or' && tags.filter?.size ? tags.filter : null
+  // 快捷筛选只覆盖本榜的显示，保留原选择（包括其他榜单的类型），方便再点一次恢复。
+  const typeFilter = useMemo(() => (quickType ? new Set([quickType]) : types.filter), [quickType, types.filter])
   const columnFilters = useMemo(
-    () => buildColumnFilters(tags.filter, types.filter, effectiveTagFilterMode),
-    [tags.filter, types.filter, effectiveTagFilterMode],
+    () => buildColumnFilters(tags.filter, typeFilter, effectiveTagFilterMode),
+    [tags.filter, typeFilter, effectiveTagFilterMode],
   )
-
-  // 数据变化时重置页码，避免跨数据集残留页码
-  useEffect(() => {
-    setPageIndex(0)
-  }, [data])
+  const pageIndex = (parsePageInput(pageParam ?? '', Math.ceil(data.length / effectivePageSize)) ?? 1) - 1
 
   const CellWrapper = ({ children }: { children: React.ReactNode }) => (
     <div className="text-sm break-all whitespace-normal">{children}</div>
@@ -224,6 +234,18 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
       })
     })
   }, [])
+
+  const categoryFilter = useMemo(
+    () => ({
+      active: quickType,
+      toggle(name: string) {
+        setQuickType(current => (current === name ? null : name))
+        writePage(1, 'replace')
+        scrollResultsToTop()
+      },
+    }),
+    [quickType, scrollResultsToTop],
+  )
 
   const columns = useMemo(
     () => [
@@ -315,7 +337,11 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
       }),
       columnHelper.accessor('gallery_type', {
         header: () => t('headers.gallery_type'),
-        cell: info => <CellWrapper>{info.getValue()}</CellWrapper>,
+        cell: info => (
+          <CellWrapper>
+            <GalleryCategory category={info.getValue()} filter={categoryFilter} />
+          </CellWrapper>
+        ),
         size: 100,
         filterFn: filterType,
       }),
@@ -324,10 +350,7 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
         header: () => t('headers.tags'),
         cell: info => {
           const tags = info.getValue()
-          const shouldEmphasizeSelectedTags =
-            effectiveTagFilterMode === 'or' && selectedTags.size > 0 && !allCurrentTagsSelected
-
-          if (!shouldEmphasizeSelectedTags) {
+          if (!highlightedTags) {
             return <CellWrapper>{tags}</CellWrapper>
           }
 
@@ -337,7 +360,7 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
           return (
             <CellWrapper>
               {tagItems.map((tag, index) => {
-                const isSelected = selectedTags.has(tag)
+                const isSelected = highlightedTags.has(tag)
 
                 return (
                   <React.Fragment key={`${tag}-${index}`}>
@@ -387,17 +410,17 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
                 rel="noopener noreferrer"
                 className="link-hover-underline text-blue-600 dark:text-blue-400"
               >
-                {t('headers.torrents_url')}
+                {t('viewTorrents')}
               </Link>
             ) : (
               '-'
             )}
           </CellWrapper>
         ),
-        size: 80,
+        size: 150,
       }),
     ],
-    [allCurrentTagsSelected, effectiveTagFilterMode, effectiveUseExhentaiGalleryLinks, locale, selectedTags, t],
+    [categoryFilter, effectiveUseExhentaiGalleryLinks, highlightedTags, locale, t],
   )
 
   // oxlint-disable-next-line react/incompatible-library -- TanStack Table's useReactTable returns stable function references
@@ -409,18 +432,15 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
     getPaginationRowModel: getPaginationRowModel(),
     onPaginationChange: updater => {
       const next = typeof updater === 'function' ? updater({ pageIndex, pageSize: effectivePageSize }) : updater
-      const shouldScrollToTop = next.pageIndex !== pageIndex || next.pageSize !== effectivePageSize
-
       if (next.pageSize !== effectivePageSize) {
         setPageSize(next.pageSize)
-        setPageIndex(0)
+        writePage(1, 'replace')
+      } else if (next.pageIndex !== pageIndex) {
+        writePage(next.pageIndex + 1, 'push')
       } else {
-        setPageIndex(next.pageIndex)
+        return
       }
-
-      if (shouldScrollToTop) {
-        scrollResultsToTop()
-      }
+      scrollResultsToTop()
     },
     onColumnVisibilityChange: setColumnVisibility,
     onColumnSizingChange: setColumnSizing,
@@ -431,12 +451,19 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
       columnSizing: effectiveColumnSizing,
       columnFilters,
     },
-    manualPagination: false,
+    autoResetPageIndex: false,
   })
 
   // 没有存档时才禁用筛选；有存档但筛选无匹配时，用户仍需调整条件。
   const hasArchive = data.length > 0
   const filteredRowCount = table.getFilteredRowModel().rows.length
+  const pageCount = table.getPageCount()
+  // 首屏按 Cookie 的页长计算。等本地页长和跨榜筛选都恢复后，再校正历史记录里的无效页码。
+  useEffect(() => {
+    if (hasHydrated && pageParam != null && !parsePageInput(pageParam, pageCount)) {
+      writePage(1, 'replace')
+    }
+  }, [hasHydrated, pageParam, pageCount])
   const isArchiveLayout = effectiveLayout === 'Archive'
   const emptyMessage = hasArchive ? t('noMatchingGalleries') : t('noData')
   const paginationKey = `${effectivePageSize}-${pageIndex}-${filteredRowCount}`
@@ -456,20 +483,24 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
         onLayoutChange={setLayout}
         filtersDisabled={!hasArchive}
         columnVisibility={effectiveColumnVisibility}
-        selectedTags={selectedTags}
+        selectedTags={tags.selected}
         extractedTags={extractedTags}
         tagFilterMode={effectiveTagFilterMode}
         preserveTagSelection={effectivePreserveTagSelection}
         preserveTypeSelection={effectivePreserveTypeSelection}
         useExhentaiGalleryLinks={effectiveUseExhentaiGalleryLinks}
-        onSelectedTagsChange={tags.change}
-        onTagFilterModeChange={setTagFilterMode}
+        onSelectedTagsChange={resetPageOnChange(tags.change)}
+        onTagFilterModeChange={resetPageOnChange(setTagFilterMode)}
         onPreserveTagSelectionChange={tags.toggle}
         onPreserveTypeSelectionChange={types.toggle}
         onUseExhentaiGalleryLinksChange={setUseExhentaiGalleryLinks}
-        selectedTypes={types.selected}
+        selectedTypes={typeFilter ?? types.selected}
+        quickTypeActive={quickType !== null}
         extractedTypes={extractedTypes}
-        onSelectedTypesChange={types.change}
+        onSelectedTypesChange={resetPageOnChange(values => {
+          setQuickType(null)
+          types.change(values)
+        })}
       >
         {!isArchiveLayout && filteredRowCount > 0 && <TableQuickPagination key={paginationKey} table={table} />}
       </TableHeaderControls>
@@ -549,8 +580,11 @@ export function DataTable({ data, initialPreferences }: DataTableProps) {
         </div>
       ) : (
         <GalleryLayouts
+          key={`${effectiveLayout}-${paginationKey}`}
           layout={effectiveLayout}
           rows={table.getRowModel().rows}
+          categoryFilter={categoryFilter}
+          highlightedTags={highlightedTags}
           useExhentaiGalleryLinks={effectiveUseExhentaiGalleryLinks}
         />
       )}

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import Image from 'next/image'
+import Image, { getImageProps } from 'next/image'
 
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
@@ -18,8 +18,19 @@ function getPreviewAspectRatio(width: number | null, height: number | null): str
   return width && height && width > 0 && height > 0 ? `${width} / ${height}` : '3 / 4'
 }
 
-// 这部分确定是有缓存的，在本地测试时，可以看到首次 GET /_next/image，后续不会 GET /_next/image
-// 而且 ehentai 自己也套了 cloudflare，从 r2 中获取图片减少源站负担可以不着急做
+const imageOptions = { fill: true, quality: 100 }
+export const COVER_SIZES = '250px'
+
+// 和浮层使用同一套 Next 图片候选地址。先设置尺寸和 srcset，避免额外请求默认大图。
+export function preloadCover(src: string) {
+  const { props } = getImageProps({ ...imageOptions, src, alt: '', sizes: COVER_SIZES })
+  const image = new window.Image()
+  image.fetchPriority = 'low'
+  if (props.sizes) image.sizes = props.sizes
+  if (props.srcSet) image.srcset = props.srcSet
+  image.src = props.src
+}
+
 export function ImageWithSkeleton({ src, alt, width, height, sizes = '100vw', className }: ImageWithSkeletonProps) {
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null)
   const aspectRatio = getPreviewAspectRatio(width, height)
@@ -29,11 +40,10 @@ export function ImageWithSkeleton({ src, alt, width, height, sizes = '100vw', cl
     <div className="relative w-full overflow-hidden" style={{ aspectRatio }}>
       {!imageLoaded && <Skeleton className="absolute inset-0 size-full bg-gray-200 dark:bg-gray-700" />}
       <Image
+        {...imageOptions}
         src={src}
         alt={alt}
-        fill
         sizes={sizes}
-        quality={100}
         className={cn('m-0 object-contain', className)}
         onLoad={() => setLoadedSrc(src)}
       />

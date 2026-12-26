@@ -47,6 +47,7 @@ interface TableHeaderControlsProps<TData> {
   onPreserveTypeSelectionChange: (preserve: boolean) => void
   onUseExhentaiGalleryLinksChange: (enabled: boolean) => void
   selectedTypes: Set<string>
+  quickTypeActive: boolean
   extractedTypes: string[]
   onSelectedTypesChange: (types: Set<string> | null) => void
 }
@@ -109,6 +110,7 @@ export function TableHeaderControls<TData>({
   onPreserveTypeSelectionChange,
   onUseExhentaiGalleryLinksChange,
   selectedTypes,
+  quickTypeActive,
   extractedTypes,
   onSelectedTypesChange,
 }: TableHeaderControlsProps<TData>) {
@@ -128,7 +130,8 @@ export function TableHeaderControls<TData>({
   const missingSelectedTypeCount = Math.max(0, selectedTypes.size - selectedCurrentTypeCount)
   const missingSelectedTypeLabel = missingSelectedTypeCount > 0 ? ` +${missingSelectedTypeCount}` : ''
   const hasActiveTypeFilter =
-    !filtersDisabled && (missingSelectedTypeCount > 0 || selectedCurrentTypeCount !== extractedTypes.length)
+    !filtersDisabled
+    && (quickTypeActive || missingSelectedTypeCount > 0 || selectedCurrentTypeCount !== extractedTypes.length)
   const typeFilterButtonLabel = hasActiveTypeFilter
     ? `${t('headers.gallery_type')} ${selectedCurrentTypeCount}/${extractedTypes.length}${missingSelectedTypeLabel}`
     : t('typeFilter')

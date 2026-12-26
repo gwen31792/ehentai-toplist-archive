@@ -6,6 +6,8 @@ import { test } from 'node:test'
 
 import React from 'react'
 
+import { SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js'
+
 import { TOPLIST_PERIOD_TYPES } from '@ehentai-toplist-archive/db'
 import { createTable, getCoreRowModel, getFilteredRowModel, getPaginationRowModel } from '@tanstack/react-table'
 import { NextIntlClientProvider } from 'next-intl'
@@ -14,7 +16,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { migrateToplist } from '../../../packages/db/sql/migrate-toplist.mjs'
 import { GET } from '../src/app/api/data/route.ts'
 import { buildColumnFilters, filterTags, filterType } from '../src/lib/table-filters.ts'
-import { getPageItems, parsePageInput } from '../src/lib/table-pagination.ts'
+import { getListPageParam, getPageItems, parsePageInput, writePage } from '../src/lib/table-pagination.ts'
 import {
   defaultTablePreferences,
   deserializeTablePreferences,
@@ -358,7 +360,9 @@ async function createTableRenderer(t) {
       return {
         url:
           'data:text/javascript,'
-          + encodeURIComponent(`import Image from "${url}"; export default Image.default ?? Image`),
+          + encodeURIComponent(
+            `import Image from "${url}"; export default Image.default ?? Image; export const getImageProps = Image.getImageProps`,
+          ),
         shortCircuit: true,
       }
     },
@@ -375,23 +379,156 @@ async function createTableRenderer(t) {
     if (original === undefined) delete globalThis.React
     else globalThis.React = original
   })
-  return (items, pageSize = defaultTablePreferences.pageSize, locale = 'en', preferences = {}) =>
-    renderToStaticMarkup(
+  return (items, pageSize = defaultTablePreferences.pageSize, locale = 'en', preferences = {}, query = '') => {
+    const params = new URLSearchParams(query)
+    return renderToStaticMarkup(
       React.createElement(
         NextIntlClientProvider,
         { locale, messages: locale === 'zh' ? zhMessages : messages, timeZone: 'UTC' },
-        React.createElement(DataTable, {
-          data: items,
-          initialPreferences: {
-            ...defaultTablePreferences,
-            pageSize,
-            columnVisibility: { ...defaultTablePreferences.columnVisibility, points: true },
-            ...preferences,
-          },
-        }),
+        React.createElement(
+          SearchParamsContext.Provider,
+          { value: params },
+          React.createElement(DataTable, {
+            data: items,
+            listParams: { dateParam: params.get('date'), periodTypeParam: params.get('period_type') },
+            initialPreferences: {
+              ...defaultTablePreferences,
+              pageSize,
+              columnVisibility: { ...defaultTablePreferences.columnVisibility, points: true },
+              ...preferences,
+            },
+          }),
+        ),
       ),
     )
+  }
 }
+
+test('跨榜返回时，旧榜单不能用自己的页数校正目标榜单的页码', () => {
+  const params = new URLSearchParams('date=2026-12-11&period_type=day&page=2')
+  assert.equal(getListPageParam(params, { dateParam: '2026-12-11', periodTypeParam: 'month' }), null)
+  assert.equal(getListPageParam(params, { dateParam: '2026-12-10', periodTypeParam: 'day' }), null)
+  assert.equal(getListPageParam(params, { dateParam: '2026-12-11', periodTypeParam: 'day' }), '2')
+  assert.equal(getListPageParam(new URLSearchParams('page=3'), { dateParam: null, periodTypeParam: null }), '3')
+})
+
+test('六种布局首屏读取 URL 页码，按实际记录和保存的页长校验，非法及越界页回到首页', async t => {
+  const render = await createTableRenderer(t)
+  const data = rows(21)
+  for (const layout of TABLE_LAYOUTS) {
+    const last = render(data, 10, 'en', { layout }, 'date=2026-12-11&period_type=day&page=3')
+    assert.match(last, /Page 3 of 3/)
+    assert.match(last, />Title 21</)
+    assert.doesNotMatch(last, />Title 20</)
+    assert.match(render(data, 20, 'en', { layout }, 'page=3'), /Page 1 of 2/)
+  }
+  for (const page of ['0', '4', '-2', '2.5', '1e1', '']) {
+    assert.match(render(data, 10, 'zh', { layout: 'Compact' }, 'page=' + page), /第 1 \/ 3 页/)
+  }
+  assert.match(render([], 10, 'en', {}, 'page=2'), /No archive/)
+})
+
+test('显式翻页新增历史记录，重置只移除页码，路径、榜单、重复参数及锚点不变', t => {
+  const href = 'https://example.org/zh?date=2026-12-11&period_type=year&extra=a&extra=b#list'
+  const entries = []
+  const location = { href }
+  const record = method => (_state, _title, url) => {
+    location.href = url.href
+    entries.push([method, url.href])
+  }
+  globalThis.window = { location, history: { pushState: record('push'), replaceState: record('replace') } }
+  t.after(() => {
+    delete globalThis.window
+  })
+  writePage(2, 'push')
+  writePage(2, 'push')
+  writePage(3, 'push')
+  writePage(1, 'replace')
+  writePage(1, 'replace')
+  assert.deepEqual(entries, [
+    ['push', href.replace('#list', '&page=2#list')],
+    ['push', href.replace('#list', '&page=3#list')],
+    ['replace', href],
+  ])
+})
+
+test('预览停留 100 毫秒才低优先级加载本页相邻封面，离开取消，重复、缺图和无效链接跳过', async t => {
+  await createTableRenderer(t)
+  const { scheduleAdjacentCovers } = await import('../src/components/gallery-layouts.tsx')
+  const images = []
+  globalThis.window = {
+    location: new URL('https://example.org/zh'),
+    Image: class {
+      constructor() {
+        images.push(this)
+      }
+    },
+  }
+  t.after(() => {
+    delete globalThis.window
+  })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const data = rows(12)
+  const visible = model(
+    data.filter(item => item.rank % 2),
+    4,
+  ).getRowModel().rows
+  const requested = new Set()
+  const hover = index => scheduleAdjacentCovers(visible, visible[index].original, requested)
+  const cancel = hover(0)
+  t.mock.timers.tick(99)
+  assert.equal(images.length, 0)
+  cancel()
+  t.mock.timers.tick(200)
+  assert.equal(images.length, 0)
+
+  hover(2)
+  t.mock.timers.tick(100)
+  assert.deepEqual(
+    images.map(image => new URL(image.src, 'https://example.org').searchParams.get('url')),
+    [data[2].preview_url, data[6].preview_url],
+  )
+  assert.ok(images.every(image => image.fetchPriority === 'low' && image.sizes === '250px' && image.srcset))
+  hover(2)
+  t.mock.timers.tick(100)
+  hover(3)
+  t.mock.timers.tick(100)
+  assert.equal(images.length, 2)
+
+  requested.clear()
+  data[2].gallery_url = 'https://e-hentai.org/g/4/abcd/'
+  data[6].preview_url = 'https://invalid.example/cover.webp'
+  hover(2)
+  t.mock.timers.tick(100)
+  data[2].gallery_url = 'https://e-hentai.org/g/3/abcd/'
+  data[2].preview_url = null
+  data[6].preview_url = data[4].preview_url
+  hover(2)
+  t.mock.timers.tick(100)
+  assert.equal(images.length, 2)
+})
+
+test('列表浮层显示完整元数据，保留真实零分和日期精度，分类不抢占点击', async t => {
+  await createTableRenderer(t)
+  const { GalleryTitle } = await import('../src/components/gallery-details.tsx')
+  const item = { ...rows(2)[1], published_time: '2026-12-12', rating: 0, gallery_length: 24 }
+  const markup = renderToStaticMarkup(
+    React.createElement(
+      NextIntlClientProvider,
+      { locale: 'zh', messages: zhMessages, timeZone: 'UTC' },
+      React.createElement(GalleryTitle, {
+        item,
+        href: item.gallery_url,
+        titleClassName: 'truncate',
+        preview: { side: 'left', open: true, onOpenChange: t.mock.fn() },
+      }),
+    ),
+  )
+  assert.match(markup, /<img [^>]*sizes="250px"/)
+  assert.match(markup, />Art<.*>2026-12-12<.*title="0 \/ 5".*>24 页</s)
+  assert.doesNotMatch(markup, /00:00|<button/)
+  assert.equal(markup.match(/<a /g).length, 1)
+})
 
 test('实际表格首屏保留空字段、无链接和缺图行，积分区分 0 和未知，仅渲染当前页图片', async t => {
   const render = await createTableRenderer(t)
@@ -448,6 +585,7 @@ test('五种固定布局只展示当前页，沿用链接校验和打开方式�
     torrents_url: 'https://e-hentai.org/gallerytorrents.php?gid=2&t=abcd',
   })
   data[2].rating = 4.51
+  data[2].published_time = '2026-12-12'
 
   for (const layout of TABLE_LAYOUTS.slice(1)) {
     const preferences = {
@@ -458,8 +596,12 @@ test('五种固定布局只展示当前页，沿用链接校验和打开方式�
     const html = render(data, 10, 'en', preferences)
     assert.match(html, /ID 1</)
     assert.match(html, /Title 10</)
-    assert.doesNotMatch(html, /Title 11|invalid.example|Columns|08:57/)
-    assert.match(html, /2026-12-11/)
+    assert.doesNotMatch(html, /Title 11|invalid.example|Columns|2026-12-12 00:00/)
+    assert.match(html, />2026-12-11 08:57</)
+    assert.match(html, />2026-12-12</)
+    assert.match(html, /title="Show only Art"/)
+    assert.doesNotMatch(html, /Show only —/)
+    assert.match(html, /title="View torrent page"/)
     assert.match(html, /title="0 \/ 5"/)
     assert.match(html, /title="4.51 \/ 5"/)
     assert.equal((html.match(/title="[^"]+ \/ 5"/g) ?? []).length, 2)
@@ -470,7 +612,10 @@ test('五种固定布局只展示当前页，沿用链接校验和打开方式�
     const covers = layout === 'Extended' || layout === 'Thumbnail'
     assert.equal((html.match(/<img /g) ?? []).length, covers ? 9 : 0)
     assert.equal((html.match(/href="https:\/\/exhentai\.org\/g\/2\//g) ?? []).length, covers ? 2 : 1)
-    if (covers) assert.match(html, /No Preview/)
+    if (covers) {
+      assert.match(html, /No Preview/)
+      assert.match(html, /<div title="Title 2"[^>]*>.*?<img [^>]*alt="Title 2"/)
+    }
     if (layout.startsWith('Minimal')) assert.doesNotMatch(html, /24 pages|selected</)
     else assert.match(html, /24 pages/)
 
@@ -527,7 +672,7 @@ test('固定布局标题使用原生画廊链接，Compact 和 Extended 包含�
   }
 })
 
-test('Compact 截取前 12 个标签，Extended 合并同组并保留英文回退、未知前缀和标签内的冒号', async t => {
+test('Compact 默认显示前 12 个标签，Extended 保留分组，两者提示完整前缀、中文译文和缺译回退', async t => {
   const render = await createTableRenderer(t)
   const data = rows(2)
   data[0].tags_zh = ['l:日语', 'a:甲', 'loc:江户', 'a:乙', ...Array.from({ length: 9 }, (_, n) => 'o:标签' + n)].join(
@@ -538,7 +683,41 @@ test('Compact 截取前 12 个标签，Extended 合并同组并保留英文回�
   assert.match(compact, />标签7</)
   assert.doesNotMatch(compact, /标签8/)
   const extended = render(data, 20, 'zh', { layout: 'Extended' })
+  for (const html of [compact, extended]) {
+    assert.match(html, /title="artist:甲"/)
+    assert.match(html, /title="artist:author"/)
+    assert.match(html, /title="unknown:test:value"/)
+    assert.match(html, /title="other:no prefix"/)
+  }
   assert.match(extended, />标签8</)
   assert.match(extended, /画师.*>甲<.*>乙<.*地点.*>江户</)
   assert.match(extended, />author<.*unknown.*>test:value<.*>no prefix</)
+})
+
+test('部分 OR 筛选用完整标签匹配，Compact 稳定置顶命中项，Extended 只高亮并保留分组顺序', async t => {
+  await createTableRenderer(t)
+  const { CompactTags, ExtendedTags } = await import('../src/components/gallery-tags.tsx')
+  const tags = ['l:日语', 'g:甲', ...Array.from({ length: 10 }, (_, i) => 'o:标签' + i), 'a:甲', 'a:乙'].join(', ')
+  const highlightedTags = new Set(['a:乙', 'a:甲'])
+  const data = [{ ...rows(1)[0], tags }]
+  const filtered = model(data, 10, buildColumnFilters(highlightedTags, null, 'or')).getRowModel().rows
+  assert.equal(filtered.length, 1)
+  const render = component =>
+    renderToStaticMarkup(
+      React.createElement(
+        NextIntlClientProvider,
+        { locale: 'zh', messages: zhMessages, timeZone: 'UTC' },
+        React.createElement(component, { tags: filtered[0].getValue('tags'), highlightedTags }),
+      ),
+    )
+  const compact = render(CompactTags)
+  assert.equal(compact.match(/<span /g).length, 12)
+  assert.match(compact, /artist:甲.*artist:乙.*language:日语.*group:甲.*other:标签7/)
+  assert.doesNotMatch(compact, /标签8|标签9/)
+  const extended = render(ExtendedTags)
+  assert.match(extended, /语言.*社团.*其他.*标签9.*画师.*artist:甲.*artist:乙/)
+  for (const html of [compact, extended]) {
+    assert.match(html, /title="artist:甲"[^>]*text-white/)
+    assert.doesNotMatch(html, /title="group:甲"[^>]*text-white/)
+  }
 })

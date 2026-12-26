@@ -1,3 +1,5 @@
+import { Suspense } from 'react'
+
 import { cookies } from 'next/headers'
 
 import { getTranslations } from 'next-intl/server'
@@ -28,24 +30,6 @@ function getSearchParamValue(value: string | string[] | undefined): string | nul
   return value ?? null
 }
 
-// 查询控件需要把当前 URL 参数原样带回客户端，继续在其基础上覆盖 date / period_type。
-function toSearchParamsString(searchParams: PageSearchParams): string {
-  const params = new URLSearchParams()
-
-  Object.entries(searchParams).forEach(([key, value]) => {
-    if (Array.isArray(value)) {
-      value.forEach(item => params.append(key, item))
-      return
-    }
-
-    if (value !== undefined) {
-      params.set(key, value)
-    }
-  })
-
-  return params.toString()
-}
-
 export default async function Home({ searchParams }: HomeProps) {
   const pageTranslationsPromise = getTranslations('pages.home')
   const cookieStorePromise = cookies()
@@ -53,10 +37,11 @@ export default async function Home({ searchParams }: HomeProps) {
   const resolvedSearchParams = await searchParams
 
   // server 侧统一校正 URL 参数，避免客户端和服务端对“当前查询条件”的理解不一致。
-  const { selectedDateString, selectedType } = resolveToplistParams({
+  const listParams = {
     dateParam: getSearchParamValue(resolvedSearchParams.date),
     periodTypeParam: getSearchParamValue(resolvedSearchParams.period_type),
-  })
+  }
+  const { selectedDateString, selectedType } = resolveToplistParams(listParams)
 
   // 查询条件一确定就启动 DB 查询，让它和翻译、cookie 准备并行。
   const initialDataPromise = queryToplistItems(selectedDateString, selectedType)
@@ -90,19 +75,18 @@ export default async function Home({ searchParams }: HomeProps) {
         </p>
       </div>
       <div className="flex w-full flex-col items-center space-y-3">
-        <ToplistQueryControls
-          selectedDateString={selectedDateString}
-          selectedType={selectedType}
-          searchParamsString={toSearchParamsString(resolvedSearchParams)}
-        />
+        <ToplistQueryControls selectedDateString={selectedDateString} selectedType={selectedType} />
         <div className="w-full space-y-12">
           <div className="w-full">
-            <DataTable
-              // 查询条件变化后重建表格，让分页和筛选状态以新的数据集重新计算。
-              key={`${selectedDateString}-${selectedType}`}
-              data={initialData}
-              initialPreferences={initialTablePreferences}
-            />
+            <Suspense>
+              <DataTable
+                // 仅切换榜单时重建表格，页码变化保留当前筛选。
+                key={`${selectedDateString}-${selectedType}`}
+                data={initialData}
+                listParams={listParams}
+                initialPreferences={initialTablePreferences}
+              />
+            </Suspense>
           </div>
         </div>
       </div>

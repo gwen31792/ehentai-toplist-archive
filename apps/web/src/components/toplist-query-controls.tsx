@@ -17,14 +17,9 @@ import { cn } from '@/lib/utils'
 export interface ToplistQueryControlsProps {
   selectedDateString: string
   selectedType: PeriodType
-  searchParamsString: string
 }
 
-export function ToplistQueryControls({
-  selectedDateString,
-  selectedType,
-  searchParamsString,
-}: ToplistQueryControlsProps) {
+export function ToplistQueryControls({ selectedDateString, selectedType }: ToplistQueryControlsProps) {
   const router = useRouter()
   const pathname = usePathname()
   const pendingStatusT = useTranslations('components.pendingStatus')
@@ -39,7 +34,10 @@ export function ToplistQueryControls({
       return
     }
 
-    const params = new URLSearchParams(searchParamsString)
+    // 翻页只更新浏览器历史。切换榜单时从当前地址保留其他参数，新榜从第一页开始。
+    const params = new URLSearchParams(window.location.search)
+    const searchParamsString = params.toString()
+    params.delete('page')
     params.set('date', newDateString)
     params.set('period_type', newType)
     const query = params.toString()

@@ -6,7 +6,7 @@ import { CircleArrowDown, Star } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 
 import { ClickableHoverCard } from '@/components/clickable-hover-card'
-import { ImageWithSkeleton } from '@/components/image-with-skeleton'
+import { COVER_SIZES, ImageWithSkeleton } from '@/components/image-with-skeleton'
 import { validPreviewUrl, validTorrentsUrl } from '@/lib/gallery-url'
 import { cn } from '@/lib/utils'
 
@@ -29,18 +29,52 @@ const categoryColors = new Map([
   ['Asian Porn', 'bg-pink-100 text-pink-800 dark:bg-pink-950 dark:text-pink-200'],
 ])
 
-export function GalleryCategory({ category, className }: { category: string | null; className: string }) {
+export interface CategoryFilter {
+  active: string | null
+  toggle: (name: string) => void
+}
+
+// 浮层和缺失分类只展示文本。Archive 的类型列保留原来的纯文本样式。
+export function GalleryCategory({
+  category,
+  className,
+  filter,
+}: {
+  category: string | null
+  className?: string
+  filter?: CategoryFilter
+}) {
+  const t = useTranslations('components.dataTable')
   const name = category?.trim() || '—'
+  const classes =
+    className
+    && cn(
+      'grid max-w-full items-center rounded text-center text-xs font-bold tracking-[0.75px]',
+      categoryColors.get(name) ?? 'bg-zinc-200 text-zinc-700 dark:bg-zinc-700 dark:text-zinc-200',
+      className,
+    )
+  const content = className ? <span className="truncate">{name}</span> : name
+  if (!filter || !category?.trim()) return <span className={classes}>{content}</span>
+
+  const active = filter.active === name
   return (
-    <span
-      title={name}
-      className={cn(
-        'grid max-w-full items-center rounded text-center text-xs font-bold tracking-[0.75px]',
-        categoryColors.get(name) ?? 'bg-zinc-200 text-zinc-700 dark:bg-zinc-700 dark:text-zinc-200',
-        className,
-      )}
+    <button
+      type="button"
+      title={active ? t('restoreTypes') : t('onlyType', { name })}
+      onClick={() => filter.toggle(name)}
+      className={cn(classes, 'cursor-pointer hover:underline', active && 'ring-1 ring-current ring-inset')}
     >
-      <span className="truncate">{name}</span>
+      {content}
+    </button>
+  )
+}
+
+// 旧记录只有日期，沿用原有精度，不把未知时间补成午夜。
+export function PublishedTime({ item }: { item: QueryResponseItem }) {
+  const value = item.published_time?.trim().slice(0, 16)
+  return (
+    <span className="text-center text-[11px] leading-3.5 tabular-nums" title={value}>
+      {value || '—'}
     </span>
   )
 }
@@ -72,14 +106,14 @@ export function GalleryRating({ rating }: { rating: number | null }) {
 }
 
 export function GalleryTorrent({ item }: { item: QueryResponseItem }) {
-  const t = useTranslations('components.dataTable.headers')
+  const t = useTranslations('components.dataTable')
   if (!validTorrentsUrl(item.torrents_url, item.gallery_id)) return null
   return (
     <Link
       href={item.torrents_url}
       target="_blank"
       rel="noopener noreferrer"
-      title={t('torrents_url')}
+      title={t('viewTorrents')}
       className="text-[#456f58] hover:text-green-800 dark:text-emerald-300 dark:hover:text-emerald-200"
     >
       <CircleArrowDown className="size-[15px]" />
@@ -174,15 +208,23 @@ export function GalleryTitle({
         {...preview}
         openDelay={0}
         closeDelay={0}
-        className="animate-none! p-1 [&>div]:max-h-[min(70vh,calc(var(--radix-hover-card-content-available-height)-10px))]"
+        className="flex max-h-[min(70vh,var(--radix-hover-card-content-available-height))] animate-none! flex-col gap-1 p-1 [&>div:first-child]:min-h-0"
         content={
-          <ImageWithSkeleton
-            src={item.preview_url}
-            alt={title}
-            width={item.preview_width}
-            height={item.preview_height}
-            sizes="250px"
-          />
+          <>
+            <ImageWithSkeleton
+              src={item.preview_url}
+              alt={title}
+              width={item.preview_width}
+              height={item.preview_height}
+              sizes={COVER_SIZES}
+            />
+            <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center justify-items-center gap-x-2 gap-y-1 px-1">
+              <GalleryCategory category={item.gallery_type} className="h-5 w-full" />
+              <PublishedTime item={item} />
+              <GalleryRating rating={item.rating} />
+              <GalleryPages count={item.gallery_length} />
+            </div>
+          </>
         }
       >
         {link}
@@ -194,15 +236,16 @@ export function GalleryTitle({
 // 图文布局使用固定比例的居中裁切窗口，Archive 仍按原图比例展示。
 export function GalleryCover({ item, href }: GalleryProps) {
   const t = useTranslations('components.dataTable')
+  const title = item.gallery_name || `ID ${item.gallery_id}`
   const cover = (
-    <div className="overflow-hidden rounded-[5px] border border-zinc-300 dark:border-zinc-600">
+    <div title={title} className="overflow-hidden rounded-[5px] border border-zinc-300 dark:border-zinc-600">
       {validPreviewUrl(item.preview_url) ? (
         <ImageWithSkeleton
           src={item.preview_url}
-          alt={item.gallery_name || `ID ${item.gallery_id}`}
+          alt={title}
           width={250}
           height={340}
-          sizes="250px"
+          sizes={COVER_SIZES}
           className="object-cover"
         />
       ) : (

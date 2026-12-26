@@ -1,8 +1,9 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import { useTranslations } from 'next-intl'
 
 import {
+  type CategoryFilter,
   GalleryCategory,
   GalleryCover,
   GalleryPages,
@@ -13,10 +14,12 @@ import {
   GalleryTorrent,
   GalleryUploader,
   type ListPreview,
+  PublishedTime,
 } from '@/components/gallery-details'
 import { CompactTags, ExtendedTags } from '@/components/gallery-tags'
+import { preloadCover } from '@/components/image-with-skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { getGalleryHref } from '@/lib/gallery-url'
+import { getGalleryHref, validGalleryUrl, validPreviewUrl } from '@/lib/gallery-url'
 import { cn } from '@/lib/utils'
 
 import type { TableLayout } from '@/lib/table-preferences'
@@ -27,9 +30,11 @@ interface GalleryLayoutsProps {
   layout: Exclude<TableLayout, 'Archive'>
   rows: Row<QueryResponseItem>[]
   useExhentaiGalleryLinks: boolean
+  categoryFilter: CategoryFilter
+  highlightedTags: Set<string> | null
 }
 
-type GalleryRow = GalleryProps & { tags: string }
+type GalleryRow = GalleryProps & { tags: string; highlightedTags: Set<string> | null; categoryFilter: CategoryFilter }
 
 const narrowList = '(width < 48rem)'
 const touchOnly = '(pointer: coarse) and (any-hover: none)'
@@ -48,12 +53,38 @@ function subscribeToPreviewMedia(notify: () => void) {
   }
 }
 
-function PublishedDate({ item }: { item: QueryResponseItem }) {
-  return <span className="whitespace-nowrap">{item.published_time?.slice(0, 10) || '—'}</span>
+// 仅对停留的预览加载同页前后各一张。跨行、翻页或收起时取消尚未发起的请求。
+export function scheduleAdjacentCovers(
+  rows: Row<QueryResponseItem>[],
+  current: QueryResponseItem,
+  requested: Set<string>,
+) {
+  const index = rows.findIndex(row => row.original === current)
+  if (index < 0 || !current.preview_url) return
+  requested.add(current.preview_url)
+  const timer = setTimeout(() => {
+    for (const row of [rows[index - 1], rows[index + 1]]) {
+      const item = row?.original
+      if (!item || !validGalleryUrl(item.gallery_url, item.gallery_id)) continue
+      const url = item.preview_url
+      if (!validPreviewUrl(url) || requested.has(url)) continue
+      requested.add(url)
+      preloadCover(url)
+    }
+  }, 100)
+  return () => clearTimeout(timer)
 }
 
 // Minimal+ 没有关注标签时与 Minimal 相同。筛选条件并不代表用户关注了这些标签。
-function ListRow({ item, href, tags, compact, preview }: GalleryRow & { compact: boolean; preview?: ListPreview }) {
+function ListRow({
+  item,
+  href,
+  tags,
+  categoryFilter,
+  highlightedTags,
+  compact,
+  preview,
+}: GalleryRow & { compact: boolean; preview?: ListPreview }) {
   return (
     <TableRow className="border-zinc-200 hover:bg-zinc-200/60 max-md:grid max-md:grid-cols-[auto_minmax(0,1fr)_108px_minmax(80px,1fr)] max-md:items-center max-md:gap-x-1.5 max-md:gap-y-1 max-md:p-2 dark:border-zinc-700 dark:hover:bg-zinc-800">
       <TableCell className="p-0 text-center max-md:row-start-1 md:border-r md:border-zinc-200 dark:md:border-zinc-700">
@@ -67,21 +98,22 @@ function ListRow({ item, href, tags, compact, preview }: GalleryRow & { compact:
       >
         <GalleryCategory
           category={item.gallery_type}
+          filter={categoryFilter}
           className={compact ? 'mx-auto h-[37px] w-[110px]' : 'mx-auto h-[22px] w-[90px]'}
         />
       </TableCell>
       <TableCell className="p-0 md:border-r md:border-zinc-200 dark:md:border-zinc-700">
         {compact ? (
           <div className="flex flex-col items-center gap-1.5">
-            <PublishedDate item={item} />
+            <PublishedTime item={item} />
             <div className="flex w-27 items-center gap-2.5">
               <GalleryRating rating={item.rating} />
               <GalleryTorrent item={item} />
             </div>
           </div>
         ) : (
-          <div className="flex items-center justify-between gap-2 md:pl-[9px]">
-            <PublishedDate item={item} />
+          <div className="flex items-center justify-between gap-1 md:pl-[9px]">
+            <PublishedTime item={item} />
             <span className="grid w-6.5 place-items-center">
               <GalleryTorrent item={item} />
             </span>
@@ -104,7 +136,7 @@ function ListRow({ item, href, tags, compact, preview }: GalleryRow & { compact:
             compact ? 'mb-[3px] text-base leading-5' : 'text-[13.333px] leading-4.5',
           )}
         >
-          {compact && <CompactTags tags={tags} />}
+          {compact && <CompactTags tags={tags} highlightedTags={highlightedTags} />}
         </GalleryTitle>
       </TableCell>
       {!compact && (
@@ -135,7 +167,7 @@ function ListRow({ item, href, tags, compact, preview }: GalleryRow & { compact:
   )
 }
 
-function ExtendedRow({ item, href, tags }: GalleryRow) {
+function ExtendedRow({ item, href, tags, categoryFilter, highlightedTags }: GalleryRow) {
   return (
     <article className="grid grid-cols-[minmax(0,1fr)_124px] border-b border-zinc-300 last:border-b-0 md:min-h-[355px] md:grid-cols-[263px_124px_minmax(0,1fr)] dark:border-zinc-600">
       <div className="border-r border-zinc-200 px-[5px] pt-1 pb-2 dark:border-zinc-700">
@@ -146,10 +178,10 @@ function ExtendedRow({ item, href, tags }: GalleryRow) {
       <div className="flex flex-col items-center pt-2">
         <GalleryRank item={item} />
         <div className="grid h-[50px] place-items-center pt-[5px]">
-          <GalleryCategory category={item.gallery_type} className="h-[37px] w-28" />
+          <GalleryCategory category={item.gallery_type} filter={categoryFilter} className="h-[37px] w-28" />
         </div>
         <div className="grid h-[30px] place-items-center">
-          <PublishedDate item={item} />
+          <PublishedTime item={item} />
         </div>
         <div className="grid h-6 place-items-center">
           <GalleryRating rating={item.rating} />
@@ -170,13 +202,13 @@ function ExtendedRow({ item, href, tags }: GalleryRow) {
         className="border-zinc-200 px-2 pt-[7px] pb-3 max-md:col-span-full md:border-l dark:border-zinc-700"
         titleClassName="mb-[11px] line-clamp-3 text-base leading-5 wrap-anywhere"
       >
-        <ExtendedTags tags={tags} />
+        <ExtendedTags tags={tags} highlightedTags={highlightedTags} />
       </GalleryTitle>
     </article>
   )
 }
 
-function Thumbnail({ item, href }: GalleryProps) {
+function Thumbnail({ item, href, categoryFilter }: GalleryProps & { categoryFilter: CategoryFilter }) {
   return (
     <article className="flex flex-col items-center border-r border-b border-zinc-300 px-1 pt-1.5 pb-0.5 dark:border-zinc-600">
       <GalleryTitle
@@ -193,8 +225,8 @@ function Thumbnail({ item, href }: GalleryProps) {
           <GalleryRank item={item} />
         </div>
         <div className="flex flex-col items-center gap-[5px] pt-1">
-          <GalleryCategory category={item.gallery_type} className="h-5 w-28" />
-          <PublishedDate item={item} />
+          <GalleryCategory category={item.gallery_type} filter={categoryFilter} className="h-5 w-28" />
+          <PublishedTime item={item} />
         </div>
         <div className="flex flex-col gap-[7px] pt-[5px]">
           <GalleryRating rating={item.rating} />
@@ -211,16 +243,29 @@ function Thumbnail({ item, href }: GalleryProps) {
 }
 
 // 从同一页的 TanStack 行读取已本地化的标签，固定布局不受 Archive 隐藏列及列宽影响。
-export function GalleryLayouts({ layout, rows, useExhentaiGalleryLinks }: GalleryLayoutsProps) {
+export function GalleryLayouts({
+  layout,
+  rows,
+  useExhentaiGalleryLinks,
+  categoryFilter,
+  highlightedTags,
+}: GalleryLayoutsProps) {
   const t = useTranslations('components.dataTable')
   const [previewItem, setPreviewItem] = useState<QueryResponseItem | null>(null)
   const previewSide = useSyncExternalStore(subscribeToPreviewMedia, getPreviewSide, () => 'left' as const)
+  const requested = useRef(new Set<string>())
+  useEffect(() => {
+    if (!previewItem || !previewSide) return
+    return scheduleAdjacentCovers(rows, previewItem, requested.current)
+  }, [rows, previewItem, previewSide])
   const compact = layout === 'Compact'
   const galleries = rows.map(row => ({
     id: row.id,
     item: row.original,
     href: getGalleryHref(row.original, useExhentaiGalleryLinks),
     tags: row.getValue<string>('tags'),
+    highlightedTags,
+    categoryFilter,
   }))
 
   function getPreview(item: QueryResponseItem): ListPreview | undefined {
@@ -241,7 +286,7 @@ export function GalleryLayouts({ layout, rows, useExhentaiGalleryLinks }: Galler
       {layout === 'Thumbnail' ? (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,262px),1fr))] border-t border-l border-zinc-300 dark:border-zinc-600">
           {galleries.map(({ id, item, href }) => (
-            <Thumbnail key={id} item={item} href={href} />
+            <Thumbnail key={id} item={item} href={href} categoryFilter={categoryFilter} />
           ))}
         </div>
       ) : layout === 'Extended' ? (
