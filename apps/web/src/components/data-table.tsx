@@ -22,12 +22,11 @@ import { GalleryLayouts } from '@/components/gallery-layouts'
 import { ImageWithSkeleton } from '@/components/image-with-skeleton'
 import { TableHeaderControls } from '@/components/table-header-controls'
 import { TablePagination, TableQuickPagination } from '@/components/table-pagination'
+import { useTableStore } from '@/components/table-store-provider'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { getGalleryHref, validPreviewUrl, validTorrentsUrl } from '@/lib/gallery-url'
-import { hydrateTableStoreOnce, useTableStore } from '@/lib/stores/table-store'
 import { buildColumnFilters, filterTags, filterType, splitTags } from '@/lib/table-filters'
 import { getListPageParam, type ListParams, parsePageInput, writePage } from '@/lib/table-pagination'
-import { type TablePreferences } from '@/lib/table-preferences'
 import { areAllAndOnlyCurrentItemsSelected, getSelectedCurrentItems } from '@/lib/table-tag-selection'
 import { QueryResponseItem } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -35,7 +34,6 @@ import { cn } from '@/lib/utils'
 interface DataTableProps {
   data: QueryResponseItem[]
   listParams: ListParams
-  initialPreferences: TablePreferences
 }
 
 // 全选、主动清空和跨榜保留的选择必须区分。只为弹窗展开全选集合，默认不启用列过滤。
@@ -116,53 +114,36 @@ function resetPageOnChange<T>(change: (value: T) => void) {
   }
 }
 
-export function DataTable({ data, listParams, initialPreferences }: DataTableProps) {
+export function DataTable({ data, listParams }: DataTableProps) {
   const t = useTranslations('components.dataTable')
   const locale = useLocale()
   const tableViewportRef = useRef<HTMLDivElement>(null)
   const pageParam = getListPageParam(useSearchParams(), listParams)
   const [quickType, setQuickType] = useState<string | null>(null)
-  const tagFilterMode = useTableStore(s => s.tagFilterMode)
-  const setTagFilterMode = useTableStore(s => s.setTagFilterMode)
-
-  // 来自全局表格偏好的持久化状态
-  const layout = useTableStore(s => s.layout)
-  const setLayout = useTableStore(s => s.setLayout)
-  const pageSize = useTableStore(s => s.pageSize)
-  const setPageSize = useTableStore(s => s.setPageSize)
-  const columnVisibility = useTableStore(s => s.columnVisibility)
-  const setColumnVisibility = useTableStore(s => s.setColumnVisibility)
-  const columnSizing = useTableStore(s => s.columnSizing)
-  const setColumnSizing = useTableStore(s => s.setColumnSizing)
-  const preserveTagSelection = useTableStore(s => s.preserveTagSelection)
-  const setPreserveTagSelection = useTableStore(s => s.setPreserveTagSelection)
-  const preserveTypeSelection = useTableStore(s => s.preserveTypeSelection)
-  const setPreserveTypeSelection = useTableStore(s => s.setPreserveTypeSelection)
-  const useExhentaiGalleryLinks = useTableStore(s => s.useExhentaiGalleryLinks)
-  const setUseExhentaiGalleryLinks = useTableStore(s => s.setUseExhentaiGalleryLinks)
-  const tagSelectionIntent = useTableStore(s => s.tagSelectionIntent)
-  const tagSelectionIntentLocale = useTableStore(s => s.tagSelectionIntentLocale)
-  const setTagSelectionIntent = useTableStore(s => s.setTagSelectionIntent)
-  const typeSelectionIntent = useTableStore(s => s.typeSelectionIntent)
-  const setTypeSelectionIntent = useTableStore(s => s.setTypeSelectionIntent)
-  const hasHydrated = useTableStore(s => s.hasHydrated)
-
-  // 触发持久化状态水合（skipHydration: true）
-  useEffect(() => {
-    void hydrateTableStoreOnce(initialPreferences)
-  }, [initialPreferences])
-
-  // 在客户端持久化状态恢复前，先使用 server 传下来的首屏偏好，避免默认列闪一下。
-  const effectiveLayout = hasHydrated ? layout : initialPreferences.layout
-  const effectiveTagFilterMode = hasHydrated ? tagFilterMode : initialPreferences.tagFilterMode
-  const effectivePageSize = hasHydrated ? pageSize : initialPreferences.pageSize
-  const effectiveColumnVisibility = hasHydrated ? columnVisibility : initialPreferences.columnVisibility
-  const effectiveColumnSizing = hasHydrated ? columnSizing : initialPreferences.columnSizing
-  const effectivePreserveTagSelection = hasHydrated ? preserveTagSelection : initialPreferences.preserveTagSelection
-  const effectivePreserveTypeSelection = hasHydrated ? preserveTypeSelection : initialPreferences.preserveTypeSelection
-  const effectiveUseExhentaiGalleryLinks = hasHydrated
-    ? useExhentaiGalleryLinks
-    : initialPreferences.useExhentaiGalleryLinks
+  const {
+    tagFilterMode,
+    setTagFilterMode,
+    layout,
+    setLayout,
+    pageSize,
+    setPageSize,
+    columnVisibility,
+    setColumnVisibility,
+    columnSizing,
+    setColumnSizing,
+    preserveTagSelection,
+    setPreserveTagSelection,
+    preserveTypeSelection,
+    setPreserveTypeSelection,
+    useExhentaiGalleryLinks,
+    setUseExhentaiGalleryLinks,
+    tagSelectionIntent,
+    tagSelectionIntentLocale,
+    setTagSelectionIntent,
+    typeSelectionIntent,
+    setTypeSelectionIntent,
+    hasHydrated,
+  } = useTableStore()
 
   // 提取当前语言下的唯一标签；中文翻译缺失时回退英文 tags，避免筛选丢行。
   const extractedTags = useMemo(() => {
@@ -197,26 +178,26 @@ export function DataTable({ data, listParams, initialPreferences }: DataTablePro
   }, [locale, tagSelectionIntent, tagSelectionIntentLocale, setTagSelectionIntent])
   const tags = useSelection(
     extractedTags,
-    effectivePreserveTagSelection,
+    preserveTagSelection,
     tagSelectionIntentLocale === locale ? tagSelectionIntent : null,
     values => setTagSelectionIntent(values, locale),
     setPreserveTagSelection,
   )
   const types = useSelection(
     extractedTypes,
-    effectivePreserveTypeSelection,
+    preserveTypeSelection,
     typeSelectionIntent,
     setTypeSelectionIntent,
     setPreserveTypeSelection,
   )
-  const highlightedTags = effectiveTagFilterMode === 'or' && tags.filter?.size ? tags.filter : null
+  const highlightedTags = tagFilterMode === 'or' && tags.filter?.size ? tags.filter : null
   // 快捷筛选只覆盖本榜的显示，保留原选择（包括其他榜单的类型），方便再点一次恢复。
   const typeFilter = useMemo(() => (quickType ? new Set([quickType]) : types.filter), [quickType, types.filter])
   const columnFilters = useMemo(
-    () => buildColumnFilters(tags.filter, typeFilter, effectiveTagFilterMode),
-    [tags.filter, typeFilter, effectiveTagFilterMode],
+    () => buildColumnFilters(tags.filter, typeFilter, tagFilterMode),
+    [tags.filter, typeFilter, tagFilterMode],
   )
-  const pageIndex = (parsePageInput(pageParam ?? '', Math.ceil(data.length / effectivePageSize)) ?? 1) - 1
+  const pageIndex = (parsePageInput(pageParam ?? '', Math.ceil(data.length / pageSize)) ?? 1) - 1
 
   const CellWrapper = ({ children }: { children: React.ReactNode }) => (
     <div className="text-sm break-all whitespace-normal">{children}</div>
@@ -295,7 +276,7 @@ export function DataTable({ data, listParams, initialPreferences }: DataTablePro
           const previewUrl = info.row.original.preview_url
           const previewWidth = info.row.original.preview_width
           const previewHeight = info.row.original.preview_height
-          const galleryHref = getGalleryHref(info.row.original, effectiveUseExhentaiGalleryLinks)
+          const galleryHref = getGalleryHref(info.row.original, useExhentaiGalleryLinks)
           if (!galleryHref) return <CellWrapper>{info.getValue() || `ID ${info.row.original.gallery_id}`}</CellWrapper>
 
           if (isPreviewColumnVisible || !validPreviewUrl(previewUrl)) {
@@ -420,7 +401,7 @@ export function DataTable({ data, listParams, initialPreferences }: DataTablePro
         size: 150,
       }),
     ],
-    [categoryFilter, effectiveUseExhentaiGalleryLinks, highlightedTags, locale, t],
+    [categoryFilter, useExhentaiGalleryLinks, highlightedTags, locale, t],
   )
 
   // oxlint-disable-next-line react/incompatible-library -- TanStack Table's useReactTable returns stable function references
@@ -431,8 +412,8 @@ export function DataTable({ data, listParams, initialPreferences }: DataTablePro
     getFilteredRowModel: getFilteredRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
     onPaginationChange: updater => {
-      const next = typeof updater === 'function' ? updater({ pageIndex, pageSize: effectivePageSize }) : updater
-      if (next.pageSize !== effectivePageSize) {
+      const next = typeof updater === 'function' ? updater({ pageIndex, pageSize }) : updater
+      if (next.pageSize !== pageSize) {
         setPageSize(next.pageSize)
         writePage(1, 'replace')
       } else if (next.pageIndex !== pageIndex) {
@@ -446,9 +427,9 @@ export function DataTable({ data, listParams, initialPreferences }: DataTablePro
     onColumnSizingChange: setColumnSizing,
     columnResizeMode: 'onChange',
     state: {
-      pagination: { pageIndex, pageSize: effectivePageSize },
-      columnVisibility: effectiveColumnVisibility,
-      columnSizing: effectiveColumnSizing,
+      pagination: { pageIndex, pageSize },
+      columnVisibility,
+      columnSizing,
       columnFilters,
     },
     autoResetPageIndex: false,
@@ -464,9 +445,9 @@ export function DataTable({ data, listParams, initialPreferences }: DataTablePro
       writePage(1, 'replace')
     }
   }, [hasHydrated, pageParam, pageCount])
-  const isArchiveLayout = effectiveLayout === 'Archive'
+  const isArchiveLayout = layout === 'Archive'
   const emptyMessage = hasArchive ? t('noMatchingGalleries') : t('noData')
-  const paginationKey = `${effectivePageSize}-${pageIndex}-${filteredRowCount}`
+  const paginationKey = `${pageSize}-${pageIndex}-${filteredRowCount}`
 
   return (
     <div
@@ -474,21 +455,21 @@ export function DataTable({ data, listParams, initialPreferences }: DataTablePro
       ref={isArchiveLayout ? undefined : tableViewportRef}
       className={cn(
         'mx-auto mt-6 w-[95%]',
-        !isArchiveLayout && (effectiveLayout === 'Thumbnail' ? 'max-w-[1356px]' : 'max-w-[1180px]'),
+        !isArchiveLayout && (layout === 'Thumbnail' ? 'max-w-[1356px]' : 'max-w-[1180px]'),
       )}
     >
       <TableHeaderControls
         table={table}
-        layout={effectiveLayout}
+        layout={layout}
         onLayoutChange={setLayout}
         filtersDisabled={!hasArchive}
-        columnVisibility={effectiveColumnVisibility}
+        columnVisibility={columnVisibility}
         selectedTags={tags.selected}
         extractedTags={extractedTags}
-        tagFilterMode={effectiveTagFilterMode}
-        preserveTagSelection={effectivePreserveTagSelection}
-        preserveTypeSelection={effectivePreserveTypeSelection}
-        useExhentaiGalleryLinks={effectiveUseExhentaiGalleryLinks}
+        tagFilterMode={tagFilterMode}
+        preserveTagSelection={preserveTagSelection}
+        preserveTypeSelection={preserveTypeSelection}
+        useExhentaiGalleryLinks={useExhentaiGalleryLinks}
         onSelectedTagsChange={resetPageOnChange(tags.change)}
         onTagFilterModeChange={resetPageOnChange(setTagFilterMode)}
         onPreserveTagSelectionChange={tags.toggle}
@@ -580,12 +561,12 @@ export function DataTable({ data, listParams, initialPreferences }: DataTablePro
         </div>
       ) : (
         <GalleryLayouts
-          key={`${effectiveLayout}-${paginationKey}`}
-          layout={effectiveLayout}
+          key={`${layout}-${paginationKey}`}
+          layout={layout}
           rows={table.getRowModel().rows}
           categoryFilter={categoryFilter}
           highlightedTags={highlightedTags}
-          useExhentaiGalleryLinks={effectiveUseExhentaiGalleryLinks}
+          useExhentaiGalleryLinks={useExhentaiGalleryLinks}
         />
       )}
 

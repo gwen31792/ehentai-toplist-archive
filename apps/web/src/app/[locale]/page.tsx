@@ -1,7 +1,5 @@
 import { Suspense } from 'react'
 
-import { cookies } from 'next/headers'
-
 import { getTranslations } from 'next-intl/server'
 
 import { DataTable } from '@/components/data-table'
@@ -10,7 +8,6 @@ import { LanguageSelector } from '@/components/language-selector'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { ToplistQueryControls } from '@/components/toplist-query-controls'
 import { Link } from '@/lib/navigation'
-import { deserializeTablePreferences, TABLE_PREFERENCES_COOKIE } from '@/lib/table-preferences'
 import { queryToplistItems, resolveToplistParams } from '@/lib/toplist-data'
 
 // 首页 server page：负责解析 URL、查询首屏数据，并把查询控件和表格拼装起来。
@@ -32,8 +29,6 @@ function getSearchParamValue(value: string | string[] | undefined): string | nul
 
 export default async function Home({ searchParams }: HomeProps) {
   const pageTranslationsPromise = getTranslations('pages.home')
-  const cookieStorePromise = cookies()
-
   const resolvedSearchParams = await searchParams
 
   // server 侧统一校正 URL 参数，避免客户端和服务端对“当前查询条件”的理解不一致。
@@ -43,17 +38,11 @@ export default async function Home({ searchParams }: HomeProps) {
   }
   const { selectedDateString, selectedType } = resolveToplistParams(listParams)
 
-  // 查询条件一确定就启动 DB 查询，让它和翻译、cookie 准备并行。
-  const initialDataPromise = queryToplistItems(selectedDateString, selectedType)
-
-  const [t, cookieStore, initialData] = await Promise.all([
+  // 查询条件一确定就启动 DB 查询，让它和翻译准备并行。
+  const [t, initialData] = await Promise.all([
     pageTranslationsPromise,
-    cookieStorePromise,
-    initialDataPromise,
+    queryToplistItems(selectedDateString, selectedType),
   ])
-
-  // 首屏直接读取 cookie 里的表格偏好，让 SSR 和 hydration 前的客户端视图尽量一致。
-  const initialTablePreferences = deserializeTablePreferences(cookieStore.get(TABLE_PREFERENCES_COOKIE)?.value)
 
   return (
     <div className="flex min-h-[calc(100vh+50px)] flex-col items-center justify-start bg-zinc-100 transition-colors dark:bg-zinc-900">
@@ -84,7 +73,6 @@ export default async function Home({ searchParams }: HomeProps) {
                 key={`${selectedDateString}-${selectedType}`}
                 data={initialData}
                 listParams={listParams}
-                initialPreferences={initialTablePreferences}
               />
             </Suspense>
           </div>

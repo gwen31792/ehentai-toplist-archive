@@ -50,7 +50,7 @@ export const defaultTablePreferences: TablePreferences = {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 export function normalizeTablePreferences(value: unknown, defaults = defaultTablePreferences): TablePreferences {
@@ -61,11 +61,17 @@ export function normalizeTablePreferences(value: unknown, defaults = defaultTabl
   const pageSize =
     typeof value.pageSize === 'number' && TABLE_PAGE_SIZES.includes(value.pageSize) ? value.pageSize : defaults.pageSize
 
-  const columnVisibility = isRecord(value.columnVisibility)
-    ? (value.columnVisibility as VisibilityState)
-    : defaults.columnVisibility
-
-  const columnSizing = isRecord(value.columnSizing) ? (value.columnSizing as ColumnSizingState) : defaults.columnSizing
+  // 旧记录可能只保存了部分列。逐列合并，损坏的值不覆盖 Cookie 中有效的宽度或显隐设置。
+  const columnVisibility = { ...defaults.columnVisibility }
+  const columnSizing = { ...defaults.columnSizing }
+  const visibility = isRecord(value.columnVisibility) ? value.columnVisibility : {}
+  const sizing = isRecord(value.columnSizing) ? value.columnSizing : {}
+  for (const id of Object.keys(defaultColumnVisibility)) {
+    const visible = visibility[id]
+    const width = sizing[id]
+    if (typeof visible === 'boolean') columnVisibility[id] = visible
+    if (typeof width === 'number' && Number.isFinite(width) && width >= 0) columnSizing[id] = width
+  }
 
   const tagFilterMode =
     value.tagFilterMode === 'and' || value.tagFilterMode === 'or' ? value.tagFilterMode : defaults.tagFilterMode
@@ -85,10 +91,7 @@ export function normalizeTablePreferences(value: unknown, defaults = defaultTabl
   return {
     layout: isTableLayout(value.layout) ? value.layout : defaults.layout,
     pageSize,
-    columnVisibility: {
-      ...defaults.columnVisibility,
-      ...columnVisibility,
-    },
+    columnVisibility,
     columnSizing,
     tagFilterMode,
     preserveTagSelection,

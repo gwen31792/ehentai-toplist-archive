@@ -15,6 +15,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 
 import { migrateToplist } from '../../../packages/db/sql/migrate-toplist.mjs'
 import { GET } from '../src/app/api/data/route.ts'
+import { TableStoreProvider } from '../src/components/table-store-provider.tsx'
+import { createTableStore } from '../src/lib/stores/table-store.ts'
 import { buildColumnFilters, filterTags, filterType } from '../src/lib/table-filters.ts'
 import { getListPageParam, getPageItems, parsePageInput, writePage } from '../src/lib/table-pagination.ts'
 import {
@@ -265,49 +267,216 @@ test('布局菜单顺序与画稿一致，旧偏好和无效布局回退到 Arch
   }
 })
 
-// Zustand 在模块初始化时绑定 storage，各场景单独加载 Store，避免影响表格首屏测试。
-function mockLocalStorage(t, get) {
-  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
-  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get })
-  t.after(() => {
-    if (original) Object.defineProperty(globalThis, 'localStorage', original)
-    else delete globalThis.localStorage
-  })
+// 分别记录两份存储的实际读写，避免只检查内存状态而漏掉筛选时的重复写入。
+function mockTableStorage(t, saved = null) {
+  const storage = {
+    getItem: t.mock.fn(() => saved),
+    setItem: t.mock.fn(),
+  }
+  const setCookie = t.mock.fn()
+  const browser = { localStorage: storage, document: Object.defineProperty({}, 'cookie', { set: setCookie }) }
+  for (const [name, value] of Object.entries(browser)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name)
+    Object.defineProperty(globalThis, name, { configurable: true, value })
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, name, original)
+      else delete globalThis[name]
+    })
+  }
+
+  function checkCookie(expected) {
+    const [cookie] = setCookie.mock.calls.at(-1).arguments
+    const [name, encoded] = cookie.split(';')[0].split('=')
+    assert.equal(name, 'data-table-preferences')
+    assert.deepEqual(JSON.parse(decodeURIComponent(encoded)), expected)
+  }
+
+  return {
+    storage,
+    setCookie,
+    checkCookie,
+    checkPreferences(expected) {
+      const [key, value] = storage.setItem.mock.calls.at(-1).arguments
+      assert.equal(key, 'data-table-store')
+      assert.deepEqual(JSON.parse(value), { state: expected, version: 0 })
+      checkCookie(expected)
+    },
+  }
 }
 
-test('本地存储被禁用时仍能完成表格初始化，重新挂载时保留 Cookie 指定的页长', async t => {
-  mockLocalStorage(t, () => {
-    throw new DOMException('Storage disabled', 'SecurityError')
-  })
-  const { hydrateTableStoreOnce, useTableStore } = await import('../src/lib/stores/table-store.ts?disabled')
-  await hydrateTableStoreOnce(normalizeTablePreferences({ pageSize: 10 }))
-  await hydrateTableStoreOnce(defaultTablePreferences)
-  assert.equal(useTableStore.getState().hasHydrated, true)
-  assert.equal(useTableStore.getState().pageSize, 10)
+test('服务端请求独立使用 Cookie，首屏不读取本地记录，两者都缺失时默认 20 条', async t => {
+  const { storage, checkPreferences } = mockTableStorage(t)
+  const initial = deserializeTablePreferences(serializeTablePreferences({ layout: 'Compact', pageSize: 10 }))
+  const first = createTableStore(initial)
+  const second = createTableStore(deserializeTablePreferences(undefined))
+  assert.equal(first.getInitialState().layout, 'Compact')
+  assert.equal(first.getState().pageSize, 10)
+  assert.equal(first.getState().hasHydrated, false)
+  assert.equal(second.getInitialState().layout, 'Archive')
+  assert.equal(second.getState().pageSize, 20)
+  assert.equal(storage.getItem.mock.callCount(), 0)
+  assert.equal(storage.setItem.mock.callCount(), 0)
+
+  await first.persist.rehydrate()
+  checkPreferences(initial)
+  first.getState().setPageSize(50)
+  assert.equal(first.getInitialState().pageSize, 10)
+  await second.persist.rehydrate()
+  assert.equal(second.getState().pageSize, 20)
+  assert.equal(first.getState().pageSize, 50)
+  checkPreferences(defaultTablePreferences)
 })
 
-test('客户端优先恢复本地页长，切换榜单时保留布局、页长及原有列设置', async t => {
-  const storage = new Map([['data-table-store', JSON.stringify({ state: { pageSize: 10 }, version: 0 })]])
-  mockLocalStorage(t, () => ({
-    getItem: key => storage.get(key) ?? null,
-    setItem: (key, value) => storage.set(key, value),
-  }))
+test('仅有本地偏好时保留旧页长 10 并补写 Cookie，恢复前不按默认页长清理 URL 页码', async t => {
+  const { storage, checkPreferences } = mockTableStorage(t, JSON.stringify({ state: { pageSize: 10 }, version: 0 }))
+  const store = createTableStore(defaultTablePreferences)
+  const page = state => parsePageInput('3', Math.ceil(21 / state.pageSize))
+  const readyPages = []
+  store.subscribe(state => {
+    if (state.hasHydrated) readyPages.push(page(state))
+  })
+  assert.equal(page(store.getState()), null)
+  assert.equal(store.getState().hasHydrated, false)
+  await store.persist.rehydrate()
+  assert.deepEqual(readyPages, [3])
+  assert.deepEqual(storage.getItem.mock.calls[0].arguments, ['data-table-store'])
+  checkPreferences({ ...defaultTablePreferences, pageSize: 10 })
+})
 
-  const { hydrateTableStoreOnce, useTableStore } = await import('../src/lib/stores/table-store.ts?hydration')
+test('只用有效的本地字段和列设置覆盖 Cookie，忽略旧记录中的临时筛选和页码', async t => {
   const initial = normalizeTablePreferences({
     layout: 'Compact',
-    columnSizing: { rank: 90 },
-    columnVisibility: { preview_url: false },
+    pageSize: 10,
+    columnSizing: { rank: 90, tags: 200 },
+    columnVisibility: { preview_url: false, gallery_type: true },
+    tagFilterMode: 'and',
+    preserveTagSelection: true,
+    useExhentaiGalleryLinks: true,
   })
-  await hydrateTableStoreOnce(initial)
-  assert.equal(useTableStore.getState().pageSize, 10)
-  assert.equal(useTableStore.getState().layout, 'Compact')
-  useTableStore.getState().setLayout('Thumbnail')
-  useTableStore.getState().setPageSize(50)
-  await hydrateTableStoreOnce(defaultTablePreferences)
-  assert.equal(useTableStore.getState().pageSize, 50)
-  assert.equal(useTableStore.getState().layout, 'Thumbnail')
-  assert.deepEqual(JSON.parse(storage.get('data-table-store')).state, { ...initial, layout: 'Thumbnail', pageSize: 50 })
+  const state = {
+    layout: 'bad',
+    pageSize: 50,
+    columnSizing: { rank: -1, gallery_name: 240, tags: 'wrong' },
+    columnVisibility: { preview_url: 'true', points: true },
+    tagFilterMode: null,
+    preserveTypeSelection: true,
+    useExhentaiGalleryLinks: false,
+    tagSelectionIntent: ['a:test'],
+    typeSelectionIntent: ['Art'],
+    page: 3,
+    quickType: 'Other',
+  }
+  const { checkPreferences } = mockTableStorage(t, JSON.stringify({ state, version: 0 }))
+  const store = createTableStore(initial)
+  await store.persist.rehydrate()
+  assert.equal(store.getState().tagSelectionIntent, null)
+  assert.equal(store.getState().typeSelectionIntent, null)
+  checkPreferences({
+    ...initial,
+    pageSize: 50,
+    columnSizing: { ...initial.columnSizing, gallery_name: 240 },
+    columnVisibility: { ...initial.columnVisibility, points: true },
+    preserveTypeSelection: true,
+    useExhentaiGalleryLinks: false,
+  })
+})
+
+test('本地存储被禁用时仍能完成表格初始化，沿用 Cookie 并允许会话内修改', async t => {
+  const { checkCookie } = mockTableStorage(t)
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    get() {
+      throw new DOMException('Storage disabled', 'SecurityError')
+    },
+  })
+  const store = createTableStore(normalizeTablePreferences({ pageSize: 10 }))
+  await store.persist.rehydrate()
+  assert.equal(store.getState().hasHydrated, true)
+  assert.equal(store.getState().pageSize, 10)
+  store.getState().setPageSize(100)
+  assert.equal(store.getState().pageSize, 100)
+  checkCookie({ ...defaultTablePreferences, pageSize: 100 })
+})
+
+test('本地 JSON 损坏时沿用 Cookie 的 10 条，手动改为 100 条立即生效', async t => {
+  const { checkPreferences } = mockTableStorage(t, '{')
+  const initial = normalizeTablePreferences({ pageSize: 10 })
+  const store = createTableStore(initial)
+  await store.persist.rehydrate()
+  assert.equal(store.getState().hasHydrated, true)
+  assert.equal(store.getState().pageSize, 10)
+  checkPreferences(initial)
+  store.getState().setPageSize(100)
+  assert.equal(store.getState().pageSize, 100)
+  checkPreferences({ ...initial, pageSize: 100 })
+})
+
+test('本地写入被拒绝时仍能恢复偏好并修改页长，Cookie 写入不受影响', async t => {
+  const { storage, checkCookie } = mockTableStorage(t, JSON.stringify({ state: { pageSize: 10 }, version: 0 }))
+  storage.setItem.mock.mockImplementation(() => {
+    throw new DOMException('Storage full', 'QuotaExceededError')
+  })
+  const store = createTableStore(defaultTablePreferences)
+  await store.persist.rehydrate()
+  assert.equal(store.getState().hasHydrated, true)
+  assert.equal(store.getState().pageSize, 10)
+  store.getState().setPageSize(100)
+  assert.equal(store.getState().pageSize, 100)
+  checkCookie({ ...defaultTablePreferences, pageSize: 100 })
+})
+
+test('本地读取和 Cookie 写入都失败时仍能操作并写入本地偏好', async t => {
+  const { storage, setCookie } = mockTableStorage(t)
+  const denied = () => {
+    throw new DOMException('Storage disabled', 'SecurityError')
+  }
+  storage.getItem.mock.mockImplementation(denied)
+  setCookie.mock.mockImplementation(denied)
+  const store = createTableStore(normalizeTablePreferences({ pageSize: 10 }))
+  await store.persist.rehydrate()
+  assert.equal(store.getState().hasHydrated, true)
+  assert.equal(store.getState().pageSize, 10)
+  store.getState().setLayout('Extended')
+  assert.equal(store.getState().layout, 'Extended')
+  assert.equal(JSON.parse(storage.setItem.mock.calls.at(-1).arguments[1]).state.layout, 'Extended')
+})
+
+test('八项表格偏好写入两份存储，跨榜筛选只留在内存，关闭保留时清除', async t => {
+  const { storage, setCookie, checkPreferences } = mockTableStorage(t)
+  const store = createTableStore(defaultTablePreferences)
+  await store.persist.rehydrate()
+  const actions = store.getState()
+  actions.setPreserveTagSelection(true)
+  actions.setPreserveTypeSelection(true)
+  actions.setTagSelectionIntent(['a:selected'], 'en')
+  actions.setTypeSelectionIntent([])
+  assert.deepEqual(store.getState().tagSelectionIntent, ['a:selected'])
+  assert.deepEqual(store.getState().typeSelectionIntent, [])
+  assert.equal(storage.setItem.mock.callCount(), 3)
+  assert.equal(setCookie.mock.callCount(), 3)
+
+  actions.setLayout('Thumbnail')
+  actions.setPageSize(50)
+  actions.setColumnSizing({ rank: 90 })
+  actions.setColumnSizing(old => ({ ...old, tags: 280 }))
+  actions.setColumnVisibility(old => ({ ...old, preview_url: false }))
+  actions.setTagFilterMode('and')
+  actions.setUseExhentaiGalleryLinks(true)
+  checkPreferences({
+    layout: 'Thumbnail',
+    pageSize: 50,
+    columnSizing: { rank: 90, tags: 280 },
+    columnVisibility: { ...defaultTablePreferences.columnVisibility, preview_url: false },
+    tagFilterMode: 'and',
+    useExhentaiGalleryLinks: true,
+    preserveTagSelection: true,
+    preserveTypeSelection: true,
+  })
+  actions.setPreserveTagSelection(false)
+  actions.setPreserveTypeSelection(false)
+  assert.equal(store.getState().tagSelectionIntent, null)
+  assert.equal(store.getState().tagSelectionIntentLocale, null)
+  assert.equal(store.getState().typeSelectionIntent, null)
 })
 
 test('按筛选结果分页，历史、部分榜和空榜没有固定页数，切换页长偏好可恢复', async t => {
@@ -403,16 +572,21 @@ async function createTableRenderer(t) {
         React.createElement(
           SearchParamsContext.Provider,
           { value: params },
-          React.createElement(DataTable, {
-            data: items,
-            listParams: { dateParam: params.get('date'), periodTypeParam: params.get('period_type') },
-            initialPreferences: {
-              ...defaultTablePreferences,
-              pageSize,
-              columnVisibility: { ...defaultTablePreferences.columnVisibility, points: true },
-              ...preferences,
+          React.createElement(
+            TableStoreProvider,
+            {
+              initialPreferences: {
+                ...defaultTablePreferences,
+                pageSize,
+                columnVisibility: { ...defaultTablePreferences.columnVisibility, points: true },
+                ...preferences,
+              },
             },
-          }),
+            React.createElement(DataTable, {
+              data: items,
+              listParams: { dateParam: params.get('date'), periodTypeParam: params.get('period_type') },
+            }),
+          ),
         ),
       ),
     )

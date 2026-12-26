@@ -1,10 +1,9 @@
-'use client'
-
-import { create } from 'zustand'
-import { persist, createJSONStorage } from 'zustand/middleware'
+import { functionalUpdate, type ColumnSizingState, type OnChangeFn, type VisibilityState } from '@tanstack/react-table'
+import { createJSONStorage, persist, type PersistStorage } from 'zustand/middleware'
+import { createStore } from 'zustand/vanilla'
+import { shallow } from 'zustand/vanilla/shallow'
 
 import {
-  defaultTablePreferences,
   normalizeTablePreferences,
   serializeTablePreferences,
   TABLE_PREFERENCES_COOKIE,
@@ -13,34 +12,26 @@ import {
   type TagFilterMode,
 } from '@/lib/table-preferences'
 
-import type { ColumnSizingState, VisibilityState } from '@tanstack/react-table'
-
-interface TableState extends TablePreferences {
-  // 会话内状态，不进入 localStorage/cookie，避免把用户选择的大量标签写进持久化偏好。
+export interface TableState extends TablePreferences {
+  // 标签是当前语言的展示文本，类型与语言无关。两种选择都只在当前会话中保留。
   tagSelectionIntent: string[] | null
-  // intent 保存的是当前语言下的展示文本，恢复前必须确认语言一致。
   tagSelectionIntentLocale: string | null
-  // gallery_type 不随语言变化，只需要在当前会话中保留用户显式选择。
   typeSelectionIntent: string[] | null
-
-  // 水合标记（避免 SSR 与客户端初始值不一致）
   hasHydrated: boolean
 
-  // actions
   setLayout: (layout: TableLayout) => void
   setPageSize: (pageSize: number) => void
-  setColumnVisibility: (updaterOrValue: VisibilityState | ((old: VisibilityState) => VisibilityState)) => void
-  setColumnSizing: (updaterOrValue: ColumnSizingState | ((old: ColumnSizingState) => ColumnSizingState)) => void
+  setColumnVisibility: OnChangeFn<VisibilityState>
+  setColumnSizing: OnChangeFn<ColumnSizingState>
   setTagFilterMode: (mode: TagFilterMode) => void
   setPreserveTagSelection: (preserve: boolean) => void
   setPreserveTypeSelection: (preserve: boolean) => void
   setUseExhentaiGalleryLinks: (enabled: boolean) => void
   setTagSelectionIntent: (intent: string[] | null, locale?: string | null) => void
   setTypeSelectionIntent: (intent: string[] | null) => void
-  setHasHydrated: (hydrated: boolean) => void
 }
 
-function pickTablePreferences(state: TablePreferences): TablePreferences {
+function pickTablePreferences(state: TableState): TablePreferences {
   return {
     layout: state.layout,
     pageSize: state.pageSize,
@@ -53,156 +44,80 @@ function pickTablePreferences(state: TablePreferences): TablePreferences {
   }
 }
 
-function writeTablePreferencesCookie(preferences: TablePreferences) {
-  if (typeof document === 'undefined') {
-    return
-  }
+// persist 每次 set 都会调用 setItem。只在首次恢复或偏好变化时同步两份存储，跳过会话筛选。
+function createTableStorage(): PersistStorage<TablePreferences> {
+  const local = createJSONStorage<TablePreferences>(() => localStorage)
+  let previous: TablePreferences | undefined
 
-  // localStorage 负责客户端持久化，cookie 负责把同一份偏好带回 server render。
-  document.cookie = `${TABLE_PREFERENCES_COOKIE}=${serializeTablePreferences(preferences)}; path=/; max-age=${60 * 60 * 24 * 365}`
+  return {
+    getItem(name) {
+      try {
+        return local?.getItem(name) ?? null
+      } catch {
+        // 读取受限或 JSON 损坏时按无本地记录处理，让 persist 正常完成恢复。
+        return null
+      }
+    },
+    setItem(name, value) {
+      if (previous && shallow(previous, value.state)) return
+      previous = value.state
+
+      try {
+        local?.setItem(name, value)
+      } catch {
+        // 本地存储写满或被禁用时仍尝试更新 Cookie，供下一次服务端渲染使用。
+      }
+      try {
+        const preference = `${TABLE_PREFERENCES_COOKIE}=${serializeTablePreferences(value.state)}`
+        document.cookie = `${preference}; path=/; max-age=${60 * 60 * 24 * 365}`
+      } catch {
+        // 浏览器拒绝 Cookie 时，内存中的设置仍然生效。
+      }
+    },
+    removeItem: name => local?.removeItem(name),
+  }
 }
 
-export const useTableStore = create<TableState>()(
-  persist(
-    set => ({
-      ...defaultTablePreferences,
-      tagSelectionIntent: null,
-      tagSelectionIntentLocale: null,
-      typeSelectionIntent: null,
-      hasHydrated: false,
+// 服务端和浏览器首屏使用当前请求的 Cookie，挂载后仅用有效的本地字段覆盖初值。
+export function createTableStore(initialPreferences: TablePreferences) {
+  const store = createStore<TableState>()(
+    persist(
+      set => ({
+        ...initialPreferences,
+        tagSelectionIntent: null,
+        tagSelectionIntentLocale: null,
+        typeSelectionIntent: null,
+        hasHydrated: false,
 
-      setLayout: layout =>
-        set(state => {
-          writeTablePreferencesCookie(pickTablePreferences({ ...state, layout }))
-          return { layout }
-        }),
-      setPageSize: pageSize =>
-        set(state => {
-          const nextPreferences = pickTablePreferences({
-            ...state,
-            pageSize,
-          })
-          writeTablePreferencesCookie(nextPreferences)
-          return { pageSize }
-        }),
-      setColumnVisibility: updaterOrValue =>
-        set(state => {
-          const columnVisibility =
-            typeof updaterOrValue === 'function' ? updaterOrValue(state.columnVisibility) : updaterOrValue
-          writeTablePreferencesCookie(
-            pickTablePreferences({
-              ...state,
-              columnVisibility,
-            }),
-          )
-          return { columnVisibility }
-        }),
-      setColumnSizing: updaterOrValue =>
-        set(state => {
-          const columnSizing =
-            typeof updaterOrValue === 'function' ? updaterOrValue(state.columnSizing) : updaterOrValue
-          writeTablePreferencesCookie(
-            pickTablePreferences({
-              ...state,
-              columnSizing,
-            }),
-          )
-          return { columnSizing }
-        }),
-      setTagFilterMode: mode =>
-        set(state => {
-          writeTablePreferencesCookie(
-            pickTablePreferences({
-              ...state,
-              tagFilterMode: mode,
-            }),
-          )
-          return { tagFilterMode: mode }
-        }),
-      setPreserveTagSelection: preserve =>
-        set(state => {
-          writeTablePreferencesCookie(
-            pickTablePreferences({
-              ...state,
-              preserveTagSelection: preserve,
-            }),
-          )
-          return {
-            preserveTagSelection: preserve,
-            tagSelectionIntent: preserve ? state.tagSelectionIntent : null,
-            tagSelectionIntentLocale: preserve ? state.tagSelectionIntentLocale : null,
-          }
-        }),
-      setPreserveTypeSelection: preserve =>
-        set(state => {
-          writeTablePreferencesCookie(
-            pickTablePreferences({
-              ...state,
-              preserveTypeSelection: preserve,
-            }),
-          )
-          return {
-            preserveTypeSelection: preserve,
-            typeSelectionIntent: preserve ? state.typeSelectionIntent : null,
-          }
-        }),
-      setUseExhentaiGalleryLinks: enabled =>
-        set(state => {
-          writeTablePreferencesCookie(
-            pickTablePreferences({
-              ...state,
-              useExhentaiGalleryLinks: enabled,
-            }),
-          )
-          return { useExhentaiGalleryLinks: enabled }
-        }),
-      setTagSelectionIntent: (intent, locale = null) =>
-        set({
-          tagSelectionIntent: intent,
-          tagSelectionIntentLocale: intent === null ? null : locale,
-        }),
-      setTypeSelectionIntent: intent => set({ typeSelectionIntent: intent }),
-      setHasHydrated: hydrated => set({ hasHydrated: hydrated }),
-    }),
-    {
-      name: 'data-table-store',
-      // 访问 localStorage 被拒绝时，仍让 persist 用首屏 Cookie 完成初始化，避免整页挂载失败。
-      storage: createJSONStorage(() => localStorage) ?? {
-        getItem: () => null,
-        setItem: () => undefined,
-        removeItem: () => undefined,
+        setLayout: layout => set({ layout }),
+        setPageSize: pageSize => set({ pageSize }),
+        setColumnVisibility: updater =>
+          set(state => ({ columnVisibility: functionalUpdate(updater, state.columnVisibility) })),
+        setColumnSizing: updater => set(state => ({ columnSizing: functionalUpdate(updater, state.columnSizing) })),
+        setTagFilterMode: tagFilterMode => set({ tagFilterMode }),
+        setPreserveTagSelection: preserveTagSelection =>
+          set({
+            preserveTagSelection,
+            ...(!preserveTagSelection && { tagSelectionIntent: null, tagSelectionIntentLocale: null }),
+          }),
+        setPreserveTypeSelection: preserveTypeSelection =>
+          set({ preserveTypeSelection, ...(!preserveTypeSelection && { typeSelectionIntent: null }) }),
+        setUseExhentaiGalleryLinks: useExhentaiGalleryLinks => set({ useExhentaiGalleryLinks }),
+        setTagSelectionIntent: (intent, locale = null) =>
+          set({ tagSelectionIntent: intent, tagSelectionIntentLocale: intent === null ? null : locale }),
+        setTypeSelectionIntent: typeSelectionIntent => set({ typeSelectionIntent }),
+      }),
+      {
+        name: 'data-table-store',
+        storage: createTableStorage(),
+        skipHydration: true,
+        partialize: pickTablePreferences,
+        merge: (saved, current) => ({ ...current, ...normalizeTablePreferences(saved, initialPreferences) }),
       },
-      partialize: state => pickTablePreferences(state),
-      onRehydrateStorage: () => state => {
-        if (state) {
-          // 首次从 localStorage 恢复后，立刻补写 cookie，后续刷新才能让 SSR 直接命中用户偏好。
-          writeTablePreferencesCookie(pickTablePreferences(state))
-        }
-        state?.setHasHydrated(true)
-      },
-      // 避免在 SSR 期间访问 localStorage
-      skipHydration: true,
-    },
-  ),
-)
+    ),
+  )
 
-let tableStoreHydrationPromise: Promise<void> | undefined
-
-// DataTable 会因查询条件变化而 remount；这里把持久化状态恢复收敛为客户端一次，避免重复读写 storage。
-export function hydrateTableStoreOnce(initialPreferences: TablePreferences): Promise<void> {
-  if (useTableStore.persist.hasHydrated()) {
-    return tableStoreHydrationPromise ?? Promise.resolve()
-  }
-
-  if (tableStoreHydrationPromise) return tableStoreHydrationPromise
-
-  // 优先恢复 localStorage，缺失的偏好沿用首屏 cookie，避免把已保存的每页 10 条覆盖成新默认值。
-  useTableStore.persist.setOptions({
-    merge: (saved, current) => ({ ...current, ...normalizeTablePreferences(saved, initialPreferences) }),
-  })
-  tableStoreHydrationPromise = Promise.resolve(useTableStore.persist.rehydrate()).finally(() => {
-    tableStoreHydrationPromise = undefined
-  })
-
-  return tableStoreHydrationPromise
+  // 合并完成后再允许表格校正 URL 页码。这次更新也会把完整偏好补写到缺失的存储。
+  store.persist.onFinishHydration(() => store.setState({ hasHydrated: true }))
+  return store
 }

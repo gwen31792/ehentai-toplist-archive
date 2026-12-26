@@ -41,3 +41,9 @@ pnpm --dir apps/crawler exec cf deploy --dry-run
 榜单由 Cloudflare Queues 在原消息上延迟重试。D1 的 `toplist_crawl_runs` 每个 UTC 归档日只保存一条调度记录，已有排名和积分用于核对实际缺口。旧队列中的 `crawl-toplists` 仅兼容同日启动或恢复。详见[四榜采集与归档规则](../../docs/toplist-operations.md)。
 
 `FETCH_DO` 继续绑定到 `FetchProxy`。原迁移 `0001_add_fetch_proxy` 使用 `new_classes` 创建命名空间，按 [Cloudflare 迁移规则](https://developers.cloudflare.com/cf/wrangler/reference/#convert-durable-object-migrations) 在 `worker.exports` 中声明 `legacy-kv`，沿用该命名空间。
+
+## 标签翻译同步
+
+[翻译任务](src/crawl-tags-translation.ts)匿名下载 GitHub 最新的 `db.text.json`，请求和读取正文共用 30 秒超时。校验通过后排除 `rows`，跳过缩写后译文冲突的键，只向 KV 写入新增或变化的译文。
+
+网络中断、超时、HTTP 429 或 5xx 时，[队列入口](src/index.ts)只重试当前消息一次。至少等待 5 分钟，遵守更长的 `Retry-After`。等待时间超过 24 小时、文件损坏、校验失败或 KV 读写出错时，记录原因并等下次定时任务。榜单采集的重试和冷却规则独立执行。

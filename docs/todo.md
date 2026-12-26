@@ -10,14 +10,18 @@
 - [ ] 推荐系统。
 - [ ] 按[面向 LLM 的榜单访问实施计划](agent-readiness.md)完善站点发现、榜单 API、OpenAPI 说明和 Markdown 访问。
 
-## 维护计划
+## 待评估的技术方案
 
-- [ ] 按[框架复用与手写代码精简计划](framework-reuse.md)简化标签翻译下载和语言路由，修复预览图覆盖及表格偏好恢复问题。
+- 评估用 Durable Objects RPC 传递[榜单重试回执](../apps/crawler/src/toplist-queue.ts)，保留认领校验、跨日冷却和外部请求代理。
+- 评估用 Playwright 验证 Web 路由、无脚本发现入口、语言切换和分页，保留快速的纯函数和 SQL 测试。
+- 评估用 Cloudflare Vitest 测试接口模拟 Crawler 绑定，保留虚拟时钟、重复投递和写入成功但响应丢失的用例。
+- 评估让[周期选择器](../apps/web/src/components/type-select.tsx)复用共享周期常量，并在编译时检查中英文翻译是否齐全。
 
 ## 图片加载优化（低优先级）
 
 后台空闲时预加载已满足大部分需求，之前直连测速的反馈是“速度也还行”。先测量现有方案，再决定是否更换图片来源。
 
 - [ ] 测量当前加载延迟，检查 Next.js Image 的缓存命中情况和 `x-nextjs-cache` 响应头。可调研现有前端性能监测工具。
+- [ ] 比较隐藏图片、手动创建 Image 和 `getImageProps` 配合 React `preload` 的实际请求数，保留[停留 100 毫秒后只预加载本页相邻封面](../apps/web/src/components/gallery-layouts.tsx)的规则。
 - [ ] 核实预览图加载时是否仍有尺寸抖动。[骨架屏和图片](../apps/web/src/components/image-with-skeleton.tsx)已共用预留宽高比的容器，缺少尺寸时按 3:4 占位。
 - [ ] 按测速结果评估从 Cloudflare R2 读取图片。WebP Cloud Services 仅作备选。
