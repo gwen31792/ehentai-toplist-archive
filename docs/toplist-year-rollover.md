@@ -148,7 +148,7 @@ sed -e "s/{YEAR}/$YEAR/g" -e "s/{DATE}/$YEAR-01-01/g" packages/db/sql/check-topl
 
 - **计划完成。** `status = 'complete'`、`failed_pages = 0`，`sequence` 等于 `plan_id` 前四项页数之和加一。默认每榜 20 页，共 80 页，结束时为 81。
 - **排名完整。** 四榜分别核对 `rows_found`、`ranks`、`ids`、`points_found` 都等于各自的 `target`，名次从 1 到目标值，积分异常和缺口查询均无结果。默认每榜 1,000 条，共 4,000 条。缺少画廊资料单独跟进。
-- **对外可读。** 开放后访问 `/zh?date={YEAR}-01-01&period_type=day` 和 `/api/data?list_date={YEAR}-01-01&period_type=day`。将 `period_type` 依次设为 `day`、`month`、`year`、`all`，确认 API 返回 200，逐榜比对总数和首尾名次的 `gallery_id`、`rank`、`points`。合法空榜也会返回 200，要以 D1 实际数据为准。
+- **对外可读。** 开放后访问 `/zh?date={YEAR}-01-01&period_type=day` 和 `/api/v1/toplist?list_date={YEAR}-01-01&period_type=day&limit=1000`。将 `period_type` 依次设为 `day`、`month`、`year`、`all`，确认 API 返回 200，逐榜比对 `archived_count` 和 `items` 首尾记录的 `gallery_id`、`rank`、`points`。若 `next` 非空，跟随至末页再取最后一条。合法空榜也会返回 200，要以 D1 实际数据为准。
 
 用下面的查询取每榜实际首尾记录，和 API 返回的首尾两条比对。
 

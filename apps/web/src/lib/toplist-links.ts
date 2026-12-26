@@ -1,5 +1,5 @@
 import { locales } from '@/i18n/routing'
-import { LLMS_LINK, SITE_ORIGIN } from '@/lib/site'
+import { DISCOVERY_LINKS, SITE_ORIGIN, TOPLIST_API_PATH } from '@/lib/site'
 import { resolveToplistParams } from '@/lib/url-params'
 
 import type { PeriodType } from '@ehentai-toplist-archive/db'
@@ -10,15 +10,15 @@ export function toplistSearch(date: string, period: PeriodType) {
 }
 
 export function toplistDataHref(date: string, period: PeriodType) {
-  return `/api/data?${new URLSearchParams({ list_date: date, period_type: period })}`
+  return `${TOPLIST_API_PATH}?${new URLSearchParams({ list_date: date, period_type: period })}`
 }
 
 // 通过响应头提供查询说明、规范地址和同榜数据，保持用户看到的页面和交互不变。
 export function pageLinkHeader({ pathname, searchParams }: Pick<URL, 'pathname' | 'searchParams'>) {
   const locale = locales.find(lang => pathname === `/${lang}` || pathname === `/${lang}/about`)
-  if (!locale) return LLMS_LINK
+  if (!locale) return DISCOVERY_LINKS
 
-  const links = [LLMS_LINK]
+  const links = [DISCOVERY_LINKS]
   let suffix = '/about'
   if (pathname === `/${locale}`) {
     const { selectedDateString, selectedType } = resolveToplistParams({

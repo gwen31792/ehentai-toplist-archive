@@ -43,7 +43,7 @@
 - **分类快捷筛选**只对当前榜单生效。点击分类只看该类，再点一次恢复原选择。顶部类型筛选器同步显示当前选择，手动修改类型会结束快捷筛选。
 - **标签筛选**使用完整标签集。主动清空时没有匹配项。部分选中时，[“全部标签”](../apps/web/src/lib/table-filters.ts)要求该行的每个标签都在选中集合内。“任一标签”只需命中一个，Archive、Compact 和 Extended 高亮命中项。Compact 优先显示命中项，最多展示 12 个标签。Extended 保留分组和顺序。当前没有关注标签数据，Minimal+ 与 Minimal 显示相同。
 - **日历**每次打开时都更新可选日期上限。跨过 UTC 零点后，选中刚开放的日期时，即使网址不变，也要重新获取榜单。
-- **API** 要求 `GET /api/data` 的 `list_date` 和 `period_type` 均有效。缺参或参数无效时返回 400，不查询 D1。参数有效但榜单为空时返回 200 和 `[]`。
+- **API**　`GET /api/v1/toplist` 要求 `list_date` 和 `period_type` 均有效。按原始名次限定范围后筛选，再按 `after_rank` 和 `limit` 翻页，默认每页 20 条。参数无效返回 400，不查询 D1。查询异常返回 500。合法空榜返回 200、`archived_count: 0`、`items: []` 和 `next: null`。详见[接口约定与示例](agent-readiness.md#榜单-api-范围设计)。
 
 ## 排名和积分
 

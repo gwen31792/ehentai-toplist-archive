@@ -92,7 +92,7 @@ Web 和 Crawler 从 `@ehentai-toplist-archive/db` 导入数据库表、类型和
 日期和周期规则简单，页面与 API 共用 `apps/web/src/lib/url-params.ts` 中的 `isValidListDate` 和 `isPeriodType`，不引入 Zod。日期必须是 `YYYY-MM-DD` 格式的真实日期。页面、日历和 API 共用 `apps/web/src/lib/toplist-date.ts` 的归档范围，从 2023-11-15 到 UTC 昨天，含首尾两天。
 
 - 页面只回退缺失或无效的字段。`date` 默认取 UTC 昨天，`period_type` 默认取 `day`。四个周期均按归档日期开放，空榜不自动回退，不展示采集进度。
-- `GET /api/data` 要求 `list_date` 和 `period_type` 均有效。缺参或参数无效时返回 400，不查询 D1。参数有效但榜单为空时返回 200 和 `[]`。
+- `GET /api/v1/toplist` 要求 `list_date` 和 `period_type` 均有效。先按原始名次闭区间限定范围，再筛选、按名次翻页。参数无效返回 400，不查询 D1。空榜返回 200，保留榜单信息，`items` 为空数组、`next` 为 `null`。
 
 ### Crawler：Zod 适合解析外部数据
 
@@ -116,7 +116,8 @@ Crawler 使用 Zod 解析 Cheerio 提取的 HTML 数据，因为：
 
 ### API
 - 首页服务端页面和 API 共用 `apps/web/src/lib/toplist-data.ts` 的 `queryToplistItems`，客户端组件不直接访问数据库
-- API: `GET /api/data?list_date=YYYY-MM-DD&period_type=day|month|year|all`
+- 统一入口为 `GET /api/v1/toplist?list_date=YYYY-MM-DD&period_type=day|month|year|all`，筛选和翻页共用同一响应。公开条目仅含名次、画廊 ID、标题、积分和原站链接。详见[榜单 API](docs/agent-readiness.md#榜单-api-范围设计)。
+- 只维护 [OpenAPI YAML](docs/toplist.openapi.yaml)。Web 开发、测试、构建时生成 `apps/web/public/openapi.json`，生成文件不提交。修改接口时同步检查 `llms.txt`、API 目录、HTTP 发现链接和测试。
 - 日期和周期切换走 Next.js 路由导航，`experimental.staleTimes.dynamic` 允许客户端在 5 分钟内复用动态页面，包含空榜页面
 - Cloudflare Cache API 按日期和周期缓存非空历史榜单 6 小时。UTC 当天、空结果和错误不写入服务端缓存。只缓存查询结果，避免共享带用户偏好的页面
 
@@ -167,8 +168,8 @@ Crawler 使用 Zod 解析 Cheerio 提取的 HTML 数据，因为：
 
 ## 关键文件
 
-- Web API: `apps/web/src/app/api/data/route.ts`
-- Web 参数验证: `apps/web/src/lib/url-params.ts`
+- Web API: `apps/web/src/app/api/v1/toplist/route.ts`
+- Web 参数验证和响应: `apps/web/src/lib/{url-params,toplist-api}.ts`
 - 数据表格: `apps/web/src/components/data-table.tsx`
 - i18n: `apps/web/src/i18n/*`, `apps/web/messages/`
 - 数据库 schema: `packages/db/src/schema/*`

@@ -8,7 +8,7 @@
 
 - [ ] 多月整合排行榜。
 - [ ] 推荐系统。
-- [ ] 按[面向 LLM 的榜单访问实施计划](agent-readiness.md)完善站点发现、榜单 API、OpenAPI 说明和 Markdown 访问。
+- [ ] 按[面向 LLM 的榜单访问实施计划](agent-readiness.md)提供原生 Markdown 榜单，支持内容协商和独立链接。
 
 ## 待评估的技术方案
 

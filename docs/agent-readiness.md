@@ -6,20 +6,21 @@
 
 ## 实施进度与新对话起点
 
-第一阶段已完成，Web v78 已上线。详见[第一阶段验收记录](#第一阶段验收记录)。后续从第二阶段的榜单 API 和 OpenAPI 设计开始。
+第一阶段和第二阶段已完成。Web v81 已上线统一查询、[OpenAPI 规范](toplist.openapi.yaml)和 API 目录，详见[第二阶段发布验收](#第二阶段发布验收)。下一步是第三阶段的原生 Markdown 榜单。
 
 - [x] **第一阶段**　开放访问和页面发现。
   - [x] 实现使用政策、根目录文件和 HTTP 发现链接，通过 Web 检查、OpenNext 本地预览与原界面截图比对。
   - [x] 核对发布前的公开响应和已有爬虫请求样本。
   - [x] 发布 Web，用公开域名复验三个使用信号、无脚本查询和双语引用链接。
   - [x] 核实发布后的 PerplexityBot 访问并记录验证范围。第一阶段验收至此结束，不再追查后台策略或等待更多爬虫样本。
-- [ ] **第二阶段设计**　确定[具体提供哪些 API](#榜单-api-范围设计)以及[如何设计 OpenAPI 规范](#openapi-规范设计)。先把选择和示例写回本文，再按定稿实现。
-- [ ] **第二阶段开发**　实现精简查询、OpenAPI、API 目录和发现链接，验证新旧接口兼容性。
+- [x] **第二阶段设计稿**　整理[用户需求和接口约定](#榜单-api-范围设计)，用[开发工具](#开发工具与分工)验证规范、样例和类型生成。
+- [x] **第二阶段开发**　在现有 Web Worker 内实现统一查询，移除旧路由，同步更新 OpenAPI、API 目录、发现链接和测试。
+- [x] **第二阶段发布**　发布 Web 后核对公开域名的发现入口、统一查询、旧地址 404 和双语引用。
 - [ ] **第三阶段**　直接从榜单数据生成 Markdown，支持内容协商和独立链接。
 - [ ] **第四阶段**　按实际需求增加历史分析能力，逐项确定统计口径。
 - [ ] **第五阶段**　根据调用场景评估 MCP，记录是否值得接入。
 
-**已确定**的方向包括全面开放、保留现有 JSON 接口、提供精简查询和机器可读的接口说明。**待设计**的是新接口的数量、路径、参数、响应结构以及 OpenAPI 的版本和维护方式。下文给出一套可验证的草案，公开文档只列实际可用的接口。
+第一阶段提及的 `/api/data` 仅记录当时的行为和验收基线。当前代码中的 `llms.txt`、`/openapi.json` 和 API 目录只列统一接口。
 
 ## 本站对所有 LLM 开放
 
@@ -35,12 +36,12 @@
 
 ## 实施前的基线
 
-2026-12-26 通过普通 HTTP 请求检查了 [2026-12-24 归档日榜](https://ehentai-toplist-archive.com/zh?date=2026-12-24&period_type=day)和[同榜 JSON](https://ehentai-toplist-archive.com/api/data?list_date=2026-12-24&period_type=day)。下表按解压后的 UTF-8 正文字节计量。后两行仅在本地筛选字段，未上线。
+2026-12-26 通过普通 HTTP 请求检查了 [2026-12-24 归档日榜](https://ehentai-toplist-archive.com/zh?date=2026-12-24&period_type=day)和当时的整榜 JSON。下表按解压后的 UTF-8 正文字节计量。后两行仅在本地筛选字段，未上线。
 
 | 读取方式 | 结果 | 大小 |
 | --- | --- | ---: |
 | HTML，无偏好 Cookie | 表格渲染 20 行，积分默认隐藏。请求 `text/markdown` 也返回 HTML | 约 1.16 MB |
-| 现有 JSON | 1,000 条，每条 16 个字段 | 约 1.01 MB |
+| 原整榜 JSON | 1,000 条，每条 16 个字段 | 约 1.01 MB |
 | 模拟精简整榜 | 名次、画廊 ID、标题、积分、原站链接 | 约 200 KB |
 | 模拟精简前十名 | 上述五个字段，另附归档日、周期、整榜条数、本站来源链接 | 约 2.6 KB |
 
@@ -116,28 +117,36 @@ Sitemap: https://ehentai-toplist-archive.com/sitemap.xml
 
 **浏览器完整性检查复验**　发布前，默认 Python `urllib` 请求抓取规则、示例中文日榜和 JSON 时收到 403。抓取规则返回 [Cloudflare 1010](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1010/)，安全事件按请求 ID 确认来源为 `bic`，动作为 `block`。发布后北京时间 18:06 用同一客户端复查，三个地址均返回 200，正文校验通过。未确认响应变化的原因，不能据此判断[浏览器完整性检查](https://developers.cloudflare.com/waf/tools/browser-integrity-check/)已关闭。
 
-## 第二阶段　设计查询接口和规范
+## 第二阶段　统一查询接口和规范
 
 ### 榜单 API 范围设计
 
-先列出要支持的提问，决定哪些由一次查询完成，哪些可以组合现有结果。以下按实现收益排序，只有第一行是现有接口。
+**只提供一个公开操作 [`GET /api/v1/toplist`](../apps/web/src/app/api/v1/toplist/route.ts)（`getToplist`）。** 在现有 Next.js Web Worker 内实现，[按名次查询、筛选和翻页](../apps/web/src/lib/toplist-api.ts)共用同一份响应结构。首页服务端继续直接调用 [`queryToplistItems`](../apps/web/src/lib/toplist-data.ts)，页面的资料字段和交互保持原样。
 
-| 用户任务 | 候选做法 | 设计时需确定 |
-| --- | --- | --- |
-| 下载某张完整榜单 | 保留 [`GET /api/data`](../apps/web/src/app/api/data/route.ts) | 保持原有必填参数、数组响应、字段、排序、空榜 `200 + []` 和错误行为，纳入规范与回归测试 |
-| 查指定名次和积分 | 首版建议增加 `GET /api/toplist`，返回精简对象 | 与扩展旧接口的方案比较，确定路径、区间默认值、缺口表达、来源链接和翻页方式 |
-| 查某类、某标签或某个画廊 | 候选参数 `gallery_type`、`tag`、`gallery_id`、`fields` | 是否首发，原始标签与译文如何匹配，多标签用 AND 还是 OR，筛选后是否仍按原始名次取区间 |
-| 查询一个画廊的走势、比较两期榜单 | 先试用日期查询组合结果，再考虑专门的历史与对比接口 | 日期跨度、跨年查询、缺榜与未上榜的区别，见第四阶段 |
+代码已移除旧内部接口 `/api/data`，不重定向、不保留兼容别名，也不迁到 `/internal/toplist`。首版公开接口只返回精简条目。
 
-#### 可供比较的首版草案
+#### 请求参数
 
-建议让 `list_date`、`period_type` 必填。`rank_from` 和 `rank_to` 同时给出时按闭区间查询，均省略时默认 1–20。只给一个端点、非正整数或起点大于终点返回 400。区间表示原站名次，不能直接对数组做位置切片。
+匿名 GET，返回 `application/json`。日期和周期沿用[各阶段共用的榜单规则](#各阶段共用的榜单规则)。
+
+| 参数 | 规则 |
+| --- | --- |
+| `list_date`、`period_type` | 必填，分别指定 UTC 归档日和 `day`、`month`、`year`、`all` 之一 |
+| `rank_from`、`rank_to` | 可选，原始名次闭区间，两端同时传入或同时省略。起点不得超过终点，查单名时两端相等 |
+| `gallery_id` | 可重复传入，命中任一 ID 即可。重复 ID 不会产生重复条目 |
+| `gallery_type`、`tag` | 各可指定一个值。对类型和完整原文标签去掉首尾空白后区分大小写精确匹配。不同条件需同时满足 |
+| `limit` | 每页最多返回的匹配条数，默认 20。指定名次范围后同样生效 |
+| `after_rank` | 跳过不大于该名次的匹配记录。首次请求省略，后续直接跟随 `next` |
+
+只传日期和周期时，在整张榜中按原始名次升序取前 20 条已归档记录。若只想看原榜前 20 名，需指定 `rank_from=1&rank_to=20`。缺少第 3 名时，前一种查询可以取到第 21 名，后一种最多返回 19 条。
+
+#### 成功响应
 
 ```http
-GET /api/toplist?list_date=2026-12-24&period_type=day&rank_from=21&rank_to=23
+GET /api/v1/toplist?list_date=2026-12-24&period_type=day&rank_from=21&rank_to=23
 ```
 
-下面是模拟响应。整榜有 950 条归档记录，指定区间只查到两条。第 22 名没有归档记录，所以保留第 23 名的原始名次。
+以下模拟榜单共收录 950 条。第 22 名没有存档，第 21 名是零分，第 23 名积分未知。指定范围已经读完，即使后面还有第 24 名，`next` 也为 `null`。
 
 ```json
 {
@@ -146,63 +155,116 @@ GET /api/toplist?list_date=2026-12-24&period_type=day&rank_from=21&rank_to=23
   "rank_from": 21,
   "rank_to": 23,
   "archived_count": 950,
-  "source": "https://ehentai-toplist-archive.com/zh?date=2026-12-24&period_type=day",
+  "range_count": 2,
+  "matched_count": 2,
+  "sources": {
+    "zh": "https://ehentai-toplist-archive.com/zh?date=2026-12-24&period_type=day",
+    "en": "https://ehentai-toplist-archive.com/en?date=2026-12-24&period_type=day"
+  },
   "items": [
     { "rank": 21, "gallery_id": 101, "gallery_name": "Example A", "points": 0, "gallery_url": null },
     { "rank": 23, "gallery_id": 103, "gallery_name": "ID 103", "points": null, "gallery_url": null }
-  ]
+  ],
+  "next": null
 }
 ```
 
-- `archived_count` 表示本榜实际收录总数，`items.length` 才是本次返回条数。整榜为空与区间无匹配都可返回 200 和空 `items`，用总数区分。缺号只表示没有相应记录，不推测原因。
-- 明确是否增加缺失区间、上一段和下一段链接。若支持翻页，要能越过连续缺页，直到最后一条归档记录。不能因当前区间为空就断言已到榜尾。
-- 复用[现有参数校验](../apps/web/src/lib/url-params.ts)和 [`queryToplistItems`](../apps/web/src/lib/toplist-data.ts)。非空历史整榜按日期和周期缓存 6 小时，取出后再筛选和裁剪字段。空榜、错误、含个人偏好的页面不写共享缓存。精简响应减少传输量，缓存未命中时仍会读取整榜。
-- 用固定的公开字段清单构建新响应，避免数据库新增列时自动暴露。分别测量整榜、前十名和第 21–30 名的正文大小、缓存命中及未命中时的 D1 查询次数。
+每次成功查询都返回以上十个键。未限定名次时，`rank_from` 和 `rank_to` 均为 `null`。下表按查询执行顺序解释条数。
 
-**设计完成条件**　为每个首发接口记录路径、示例请求、正常与异常响应、默认值、空值、排序、翻页、字段和向后兼容策略。将未采纳的候选功能留给后续阶段。
+| 字段 | 含义 | 为零时如何理解 |
+| --- | --- | --- |
+| `archived_count` | 该日该周期实际收录的条数 | 整榜为空，保留请求日期 |
+| `range_count` | 指定名次内实际收录的条数，未指定范围时等于整榜条数 | 若整榜非空，则该区间没有归档记录 |
+| `matched_count` | 应用 ID、类型、标签筛选后的总数，未筛选时等于区间条数 | 若区间有记录，则没有符合筛选条件的条目 |
+| `items.length` | 应用 `after_rank` 和 `limit` 后本页的条数 | 若 `matched_count` 大于零，则游标之后已没有匹配记录 |
+
+- **条目**　每条只返回 `rank`、`gallery_id`、`gallery_name`、`points`、`gallery_url`。缺标题时用 `ID 103` 这样的占位文字。原站地址缺失或未通过 [`validGalleryUrl`](../apps/web/src/lib/gallery-url.ts) 时返回 `null`。缺详情仍保留排名，涉及缺失属性的筛选无法命中该条目。
+- **来源**　`sources.zh` 和 `sources.en` 是[本站同榜网页](../apps/web/src/lib/toplist-links.ts)的绝对地址，仅含日期和周期。它们用于复查整榜，独立于筛选、分页和 Cookie。
+- **翻页**　`next` 为下一页的绝对 API 地址，保留日期、周期、名次范围、所有筛选条件和条数限制，将 `after_rank` 更新为本页最后一条的名次。只在原范围内还有匹配记录时生成。没有后续匹配时为 `null`。在数据不变的情况下，翻页不改变前三个计数。补录或资料更新可能影响后续请求。
+- **导出**　不设名次和筛选条件时，沿 `next` 可以读完整榜的精简条目。旧接口中的类型和标签只用于筛选，上传者、页数、评分、预览图等详情仍供网页使用。首版暂缓可选字段、类型排除、标题搜索和多标签组合。
+
+#### 筛选与翻页示例
+
+下面的请求只返回第一个匹配项。按上面的模拟数据，整榜和区间各有 950 条，命中两个 ID，第一页返回第 21 名。第二行是 `next` 的请求路径，读取第 23 名后结束。
+
+```http
+GET /api/v1/toplist?list_date=2026-12-24&period_type=day&gallery_id=101&gallery_id=103&limit=1
+GET /api/v1/toplist?list_date=2026-12-24&period_type=day&gallery_id=101&gallery_id=103&limit=1&after_rank=21
+```
+
+以下两次查询分别回答「原榜前十中有几条 Manga」和「排名最高的十条 Manga 是哪些」。2026-12-26 读取的 [12 月 24 日归档日榜](https://ehentai-toplist-archive.com/zh?date=2026-12-24&period_type=day)有 1,000 条记录，其中 Manga 有 50 条。按样本在本地筛选，第一条请求命中 0 条，第二条请求命中 50 条、第一页返回 10 条，首尾分别为原榜第 59 和 249 名。
+
+```http
+GET /api/v1/toplist?list_date=2026-12-24&period_type=day&gallery_type=Manga&rank_from=1&rank_to=10
+GET /api/v1/toplist?list_date=2026-12-24&period_type=day&gallery_type=Manga&limit=10
+```
+
+带中文语言标签的作品使用 `tag=l%3Achinese`，按 [`splitTags`](../apps/web/src/lib/table-filters.ts) 拆分后匹配原文 `l:chinese`。这和网页用户提出的[中文显示](https://github.com/gwen31792/ehentai-toplist-archive/issues/1)是两个需求。[类型筛选反馈](https://github.com/gwen31792/ehentai-toplist-archive/issues/2#issuecomment-3372825424)还提到排除某类，本版只提供正向匹配。
+
+跨榜时先查日榜第 1–10 名，再用多个 `gallery_id` 在同日月榜中查询。按 12 月 24 日的样本，日榜第 6 名在前一天的日榜排第 47 名，同日月榜排第 405 名。新进前十不能推断为首次上榜。长期走势、首次上榜和跨月统计留到第四阶段。
+
+#### 空结果与错误
+
+- **200**　合法空榜、范围无记录、筛选无命中或游标到底都返回同一结构，`items: []`、`next: null`，通过上述计数区分原因。
+- **400**　先校验再读缓存或 D1。拒绝缺失的必填参数、无效日期和周期、非法区间、未知参数、空值和重复的单值参数。所有数字只接受十进制数字组成的正安全整数。只传一个名次端点时返回 `{ "error": "Supply rank_from and rank_to together." }`。
+- **500**　查询异常返回 `{ "error": "Unable to query the toplist." }`，不在响应中附带内部错误详情。
 
 ### OpenAPI 规范设计
 
-建议先用 [OpenAPI 3.1.2](https://spec.openapis.org/oas/v3.1.2.html) 起草，并用目标客户端和校验器试读。若选用[其他版本](https://spec.openapis.org/oas/latest.html)，记录理由和工具兼容性。规范版本与本站 API 的 `info.version` 分开管理。
+[接口规范](toplist.openapi.yaml)采用 [OpenAPI 3.1.2](https://spec.openapis.org/oas/v3.1.2.html)，文档版本 `1.0.0`。仅有一个操作 `getToplist`。成功响应使用 `ToplistResult`，每条记录使用 `CompactItem`，错误使用 `ApiError`。规范提供缺号、空榜、空区间、翻页和无匹配五个成功示例。
 
-| 设计项 | 推荐草案 |
-| --- | --- |
-| 发布位置 | `GET /openapi.json` 返回可独立读取的 JSON。生产 `servers` 指向 `https://ehentai-toplist-archive.com`，API 路径无语言前缀，`security: []` 明确匿名访问。 |
-| 操作定义 | 为每个已实现操作分配稳定且唯一的 `operationId`，例如 `getFullToplist`、`getToplistByRank`。用简短说明告诉模型何时应取整榜、何时应取区间。 |
-| 公共参数 | 在 `components.parameters` 复用日期、周期和名次参数。日期采用 `string` 与 `format: date`，说明真实日期和动态 UTC 上限。周期枚举来自共享常量。名次为正整数，跨参数关系由说明和运行时校验共同保证。 |
-| 响应模型 | 在 `components.schemas` 分开定义完整条目、精简条目、区间响应和错误。旧接口顶层是数组，新接口草案是对象。列出必有字段，区分缺失与可空。旧接口字段以[实际查询](../apps/web/src/lib/toplist-data.ts)和[响应类型](../packages/db/src/types.ts)为准。 |
-| 状态与示例 | 覆盖正常、缺号、缺详情、积分为零或未知、空榜、非法日期及非法区间。旧接口当前将查询异常也转为 400，规范如实描述。新接口建议区分参数错误 400 与服务异常 5xx，不回传内部错误细节。 |
-| 维护与验证 | 优先考虑由纯 TypeScript 定义构造规范并复用周期常量。若手写静态文件，用测试对照路由、字段、枚举和示例。校验器放在开发或测试侧，Web 运行时沿用现有校验，不引入 Zod。 |
+- YAML 是唯一手写的接口规范。[Web 任务](../apps/web/package.json)将它列为 Nx 输入，启动开发服务、测试和构建时执行[生成脚本](../apps/web/scripts/openapi.mjs)。修改 YAML 后重新运行任务。生成文件不提交。
+- `GET /openapi.json` 由静态资源提供，保留本地 `$ref`，`servers` 指向 `https://ehentai-toplist-archive.com`，`security: []` 声明匿名访问。测试比对周期枚举与 [`TOPLIST_PERIOD_TYPES`](../packages/db/src/period-type.ts)、服务器地址与 [`SITE_ORIGIN`](../apps/web/src/lib/site.ts)，同时检查归档首日和操作路径。
+- Web 沿用现有校验函数。手写路由负责组合参数、读取缓存、查询和筛选，固定公开字段。OpenAPI 校验工具只放在开发或测试环境，Web 运行时不引入 Zod、文档生成器或新的校验库。
 
-例如，采用 3.1 时，即使积分未知也应保留 `points` 键。以下是精简条目的局部示例，完整模型还需补足其他字段。
+### 开发工具与分工
 
-```yaml
-type: object
-required: [rank, points]
-properties:
-  rank:
-    type: integer
-    minimum: 1
-  points:
-    type: [integer, 'null']
-    minimum: 0
-    description: Points for the archived ranking. Null means unknown. Zero is a recorded score.
-```
+Web 开发依赖包括 Redocly CLI、Ajv 和 ajv-formats。运行 `pnpm nx test web` 时自动检查规范、示例和[路由的实际输出](../apps/web/test/toplist-openapi.test.mjs)。客户端类型生成和版本比较暂未加入构建。
 
-**设计完成条件**　明确版本、维护方式和每个操作的输入输出，给出至少一个可以通过校验的完整调用示例。实现时同时校验 OpenAPI 文档结构、所有本地引用和路由返回的实际样本，防止规范与代码各自演进。
+| 任务 | 采用方式 | 仍需自己决定或验证 |
+| --- | --- | --- |
+| 检查规范 | [Redocly CLI](https://redocly.com/docs/cli/commands/lint) 的 `recommended-strict` 规则检查结构、引用、操作 ID 和示例。用 [`bundle --dereferenced`](https://redocly.com/docs/cli/commands/bundle) 为测试展开本地引用 | 接口用途、默认行为、错误含义和示例是否贴合用户问题 |
+| 检查实际数据 | 用 [Ajv 2020](https://ajv.js.org/json-schema.html#draft-2020-12-breaking) 和 [ajv-formats](https://ajv.js.org/guide/formats.html) 按操作、状态码和响应类型选取展开后的 `schema`，校验示例及路由测试中得到的 JSON | 单独断言 HTTP 状态、Content-Type、计数与排序、双语链接、翻页和 D1 访问次数。Ajv 仅校验选出的数据结构 |
+| 生成客户端类型 | 有独立调用方时，用 [openapi-typescript](https://openapi-ts.dev/cli) 生成 `.d.ts`。现阶段可用作兼容性检查 | 编译期类型无法保证运行时输入有效，仍需检查名次端点是否成对和区间顺序 |
+| 版本兼容 | 有首个已发布规范后，可用 [oasdiff](https://www.oasdiff.com/docs/getting-started) 的 `breaking` 比较新旧文件 | v1 的空榜行为、默认值和缺号规则仍由回归测试保护 |
+
+即使把第 24 名追加到第 21–23 名的结果中，Ajv 也能通过。因此[榜单测试](../apps/web/test/toplist-expansion.test.mjs)单独检查名次、缺页、组合筛选、计数和翻页边界。
 
 ### 实现与发现入口
 
-1. 按定稿实现并测试查询接口，再发布 `/openapi.json`。旧接口及首页继续共用原有榜单查询。首版无需修改 Crawler、D1 表结构或采集排期。
-2. 按 [RFC 9727](https://www.rfc-editor.org/rfc/rfc9727.html) 提供 `/.well-known/api-catalog`。GET 返回 `application/linkset+json`，建议带 `profile="https://www.rfc-editor.org/info/rfc9727"`。在 `linkset` 数组中用 `anchor` 标明各 API 的绝对地址，以 `service-desc` 链接规范、`service-doc` 链接说明页。HEAD 返回指向目录的 `Link` 头且无正文。
-3. 在首页、榜单页和 API 的响应中追加下列发现链接。保留已有多语言和资源预加载链接，检查根路径重定向及最终页面。同步更新 `llms.txt`，保持关于页原样。
+1. 接口与首页共用[参数校验](../apps/web/src/lib/url-params.ts)和[整榜查询](../apps/web/src/lib/toplist-data.ts)。按日期和周期缓存非空历史榜单 6 小时，未命中时查一次整榜，空榜和错误不写缓存。先筛选和分页，再裁剪公开字段。
+2. [API 目录](../apps/web/src/app/.well-known/api-catalog/route.ts)按 [RFC 9727](https://www.rfc-editor.org/rfc/rfc9727.html) 提供 `/.well-known/api-catalog`。GET 返回带 `profile="https://www.rfc-editor.org/info/rfc9727"` 的 `application/linkset+json`。在 `linkset` 数组中用 `anchor` 标明统一接口的绝对地址，以 `service-desc` 链接规范、`service-doc` 链接说明页。HEAD 返回指向目录的 `Link` 头且无正文。
+3. 根路径重定向、双语页面和 API 均在原有 `llms.txt` 链接之外提供以下发现入口。榜单页同时指向同榜 JSON 的第一页，保留多语言和预加载链接。
 
 ```http
 Link: </.well-known/api-catalog>; rel="api-catalog"
 Link: </openapi.json>; rel="service-desc"; type="application/json"
 ```
 
-当前 [`proxy.ts`](../apps/web/src/proxy.ts) 会跳过 API 和带点路径。确保 `/.well-known/`、根目录文件和 API 均无需语言跳转就能访问。不要只在语言中间件中设置所有响应头。用 OpenNext Preview 验证动态路由和静态资源各自的响应。
+[`proxy.ts`](../apps/web/src/proxy.ts) 跳过 API 和带点路径。数据接口由 [Next.js 配置](../apps/web/next.config.ts)设置发现链接。
+
+### 第二阶段本地验收
+
+2026-12-27 北京时间，在隔离的本地 D1 中载入 2026-12-24 日榜的 1,000 条公开记录，另建缺号、缺详情、跨年和空榜样本。未使用生产 D1 绑定。下表正文大小取自 OpenNext 预览，查询次数由同一处理函数在模拟 D1 和缓存中计数。
+
+| 查询 | 返回条数 | UTF-8 正文字节 | 未命中时查询 D1 | 命中时查询 D1 |
+| --- | ---: | ---: | ---: | ---: |
+| 整榜，`limit=1000` | 1,000 | 200,685 | 1 | 0 |
+| 原榜第 1–10 名 | 10 | 2,723 | 1 | 0 |
+| 原榜第 21–30 名 | 10 | 2,270 | 1 | 0 |
+
+- Redocly 严格检查通过。Ajv 校验了 3 个参数示例和 8 个响应示例，使用模拟 D1 的实际路由逐一复现 5 个成功与 3 个错误响应。
+- 无脚本客户端验证了根路径、目录 GET/HEAD、规范和 `llms.txt` 中的 9 个链接。旧 API 返回 404，无重定向。第 21–30 名与同榜样本及双语网页第二页核对通过。
+- 类型和标签组合筛选命中 33 条，按每页 10 条跟随 `next` 读取 4 页，与样本逐项一致。另验证了重复 ID 参数、名次范围内分页、非法参数、空榜和缺号。
+- Web 60 项测试、lint、类型检查、生产构建及全仓格式检查通过。Chromium 禁用外部请求和图片后，从中文首页翻到第二页，切换英文保留页码，再返回第一页。名次一致，未出现脚本异常或额外的榜单 API 请求。
+
+### 第二阶段发布验收
+
+2026-12-27 北京时间 02:05，Web v81（`e4f79df3-10f9-48fb-b6d9-2134bd7a4c24`）接收 100% 生产流量，D1 与静态资源绑定保持不变。切换初期根路径短暂返回旧响应头，复查时已包含全部发现链接。双语榜单页和线上 `/BUILD_ID` 均与本次构建 `zkxZVz7EjL1KDY01ozR7B` 一致。
+
+- [接口目录](https://ehentai-toplist-archive.com/.well-known/api-catalog)的 GET 和 HEAD 通过。[OpenAPI](https://ehentai-toplist-archive.com/openapi.json) 和 [llms.txt](https://ehentai-toplist-archive.com/llms.txt) 与构建产物逐字节一致，说明中的 9 个链接均可访问。旧地址带参和不带参均返回 404，无重定向。
+- 线上 2026-12-24 四个周期各收录 1,000 条。日榜全部条目的五个公开字段与发布前样本一致。[第 21–30 名](https://ehentai-toplist-archive.com/api/v1/toplist?list_date=2026-12-24&period_type=day&rank_from=21&rank_to=30)正文为 2,270 字节，`limit=3` 时分四页读完，未超出区间。组合筛选的 33 条记录逐条比对通过，另验证了空榜、闰日、归档首日和错误参数。
+- Chromium 在 1440 和 390 像素宽度下验证了翻页、切换语言、日榜切月榜和空榜。测试拦截了图片与第三方请求，包括 Cloudflare 统计脚本。
 
 ## 第三阶段　提供原生 Markdown 榜单
 
@@ -256,12 +318,14 @@ curl -fsS "$origin/sitemap.xml" |
   python3 -c 'import sys, xml.etree.ElementTree as ET; urls = ET.parse(sys.stdin).findall("{*}url/{*}loc"); assert urls; print(len(urls), [url.text for url in urls[:3]])'
 curl -fsS -D - -o /dev/null "$board"
 
-# 第二阶段。核对目录 GET、HEAD 和规范，取旧接口作为比对基准。
+# 第二阶段实现后。核对目录、唯一的查询路径、名次区间和筛选后的第一页。
 curl -fsS -i "$origin/.well-known/api-catalog"
 curl -fsSI "$origin/.well-known/api-catalog"
-curl -fsS "$origin/openapi.json" | jq -e '.openapi, (.paths | keys)'
-curl -fsS "$origin/api/data?list_date=2026-12-24&period_type=day" |
-  jq '[.[] | select(.rank >= 21 and .rank <= 30) | {rank, gallery_id, points}]'
+curl -fsS "$origin/openapi.json" | jq -e '(.paths | keys) == ["/api/v1/toplist"]'
+curl -fsS "$origin/api/v1/toplist?list_date=2026-12-24&period_type=day&rank_from=21&rank_to=30" |
+  jq '[.items[] | {rank, gallery_id, points}]'
+curl -fsS "$origin/api/v1/toplist?list_date=2026-12-24&period_type=day&gallery_type=Manga&limit=10" |
+  jq '{archived_count, range_count, matched_count, ranks: [.items[].rank], next}'
 
 # 第三阶段。核对 Markdown、HTML 的 Content-Type、Content-Signal 和 Vary。
 curl -fsS -H 'Accept: text/markdown' -D - "$board" | awk 'NR <= 35 { print substr($0, 1, 240) }'
@@ -271,7 +335,8 @@ curl -fsS -H 'Accept: text/html' -D - -o /dev/null "$board"
 **最终验收题**　只给联网助手首页地址，要求它「查询 2026 年 12 月 24 日归档的日榜第 21–30 名，列出名次、标题和积分，并附上当天的榜单链接」。
 
 - [x] 助手可从首页发现说明或 API，调用时无需登录、专用请求头或浏览器脚本。
-- [x] 与同日 `/api/data` 按 `21 <= rank <= 30` 筛选的结果逐条比对 ID、名次、积分。引用链接带正确的日期与周期。
-- [ ] 在本地缺号样本中，区间内缺一名就少返回一条，不拿下一名补位。零分、未知积分、缺链接、空榜和错误参数各有测试。
+- [x] 第一阶段已与当时的整榜数组按 `21 <= rank <= 30` 筛选的结果逐条比对 ID、名次、积分。引用链接带正确的日期与周期。
+- [x] 第二阶段验证新接口与同榜查询结果一致，限定区间读完后 `next` 为 `null`。确认旧路由已移除且无重定向，公开发现入口仅引用统一查询。
+- [x] 在本地缺号样本中，区间内缺一名就少返回一条，不拿下一名补位。零分、未知积分、缺链接、空榜和错误参数各有测试。
 - [ ] 记录实测正文大小、D1 查询次数、规范校验结果和 HTML、JSON、Markdown 的一致性。未发布的阶段保持未完成。
 - [x] 线上复查三个使用信号全部为 `yes`，已核实真实 AI 搜索爬虫访问并在[第一阶段验收记录](#第一阶段验收记录)中注明验证范围。

@@ -49,6 +49,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+apps/web/public/openapi.json
 
 # cloudflare
 .cloudflare/

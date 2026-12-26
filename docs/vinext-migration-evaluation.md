@@ -187,7 +187,7 @@ OpenNext 上的安全升级已经完成，下一步是在 OpenNext 下把迁移�
 
 - `@opennextjs/cloudflare` 升到 1.20.14，修复并发请求可能返回截断响应的问题
 - 删掉 `apps/web/tsconfig.json` 里的 `"react": ["./node_modules/@types/react"]`
-- 验证 `pnpm nx typecheck web`、`pnpm nx build web`，在 preview 下检查首页、`/about` 的重定向、`/api/data` 和图片缓存
+- 验证 `pnpm nx typecheck web`、`pnpm nx build web`，在 preview 下检查首页、`/about` 的重定向、`/api/v1/toplist` 和图片缓存
 
 第二步，开分支试跑 vinext。`vinext init` 不改源码、`next.config` 和 `tsconfig.json`，也不移除 Next.js 依赖；它会安装 `vite`、`@vitejs/plugin-rsc`、`react-server-dom-webpack` 等依赖（React 已满足下限，不会再升级），生成 `vite.config.ts`，添加 `*:vinext` 脚本。`apps/web` 里已有 `wrangler.jsonc`，要么保留 wrangler（先删掉其中的 `main` 和 `assets`），要么改用 `cloudflare.config.ts`（见兼容性对照）：
 
@@ -207,7 +207,7 @@ pnpm dlx vinext init --platform=cloudflare --ignore-wrangler-config
 - [ ] 中英文切换正常，6 个使用 next-intl 的 client 组件在 `vite dev` 下没有 intl context 报错
 - [ ] `<html lang data-theme>` 在 SSR 输出和切换语言后都正确，手动选择深色和跟随系统深色时刷新均无闪烁
 - [ ] 同样的检查在生产构建（workerd）下通过
-- [ ] 首页和 `/api/data` 通过 `cloudflare:workers` 的 `env` 正常查询 D1
+- [ ] 首页和 `/api/v1/toplist` 通过 `cloudflare:workers` 的 `env` 正常查询 D1
 - [ ] 决定图片方案：接受直连 ehgt.org，或用 `loader` + route handler 保留代理和缓存
 - [ ] Nx 的 build、dev、typecheck、deploy target 走通，typecheck 按所选方案生成 Workers 类型；部署用 `vinext-cloudflare deploy`（渐进发布，避开 #3623）
 

@@ -1,7 +1,7 @@
 import { initOpenNextCloudflareForDev } from '@opennextjs/cloudflare'
 import createNextIntlPlugin from 'next-intl/plugin'
 
-import { CONTENT_SIGNAL, LLMS_LINK } from './src/lib/site.ts'
+import { CONTENT_SIGNAL, DISCOVERY_LINKS, TOPLIST_API_PATH } from './src/lib/site.ts'
 
 import type { NextConfig } from 'next'
 
@@ -12,7 +12,7 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: '/:path*', headers: [{ key: 'Content-Signal', value: CONTENT_SIGNAL }] },
-      { source: '/api/data', headers: [{ key: 'Link', value: LLMS_LINK }] },
+      { source: TOPLIST_API_PATH, headers: [{ key: 'Link', value: DISCOVERY_LINKS }] },
     ]
   },
   // 短时间内切回同一榜单时复用页面，避免再次请求服务端组件。

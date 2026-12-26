@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { TOPLIST_PERIOD_TYPES } from '@ehentai-toplist-archive/db'
 
-import { GET } from '../src/app/api/data/route.ts'
+import { GET } from '../src/app/api/v1/toplist/route.ts'
 import { resolveToplistParams } from '../src/lib/toplist-data.ts'
 
 // 北京时间 07:59:59，距离开放 12 月 20 日的归档还有一秒。
@@ -24,7 +24,7 @@ function setup(t, time = now) {
 }
 
 function getData(params) {
-  return GET(new Request(`https://example.org/api/data?${new URLSearchParams(params)}`))
+  return GET(new Request(`https://example.org/api/v1/toplist?${new URLSearchParams(params)}`))
 }
 
 test('首页默认显示 UTC 昨天的日榜，直接访问四榜时只回退无效日期', t => {
@@ -80,12 +80,26 @@ test('API 拒绝格式错误、不存在和超出归档范围的日期，不查�
   assert.equal(queries.callCount(), 0)
 })
 
-test('API 接受归档首日、闰日和 UTC 昨天，空榜仍返回 200 和空数组', async t => {
+test('API 接受归档首日、闰日和 UTC 昨天，空榜返回 200 且保留原榜单信息', async t => {
   const queries = setup(t)
   for (const list_date of ['2023-11-15', '2024-02-29', '2026-12-19']) {
     const response = await getData({ list_date, period_type: 'month' })
     assert.equal(response.status, 200, list_date)
-    assert.deepEqual(await response.json(), [])
+    assert.deepEqual(await response.json(), {
+      list_date,
+      period_type: 'month',
+      rank_from: null,
+      rank_to: null,
+      archived_count: 0,
+      range_count: 0,
+      matched_count: 0,
+      sources: {
+        zh: `https://ehentai-toplist-archive.com/zh?date=${list_date}&period_type=month`,
+        en: `https://ehentai-toplist-archive.com/en?date=${list_date}&period_type=month`,
+      },
+      items: [],
+      next: null,
+    })
   }
   assert.equal(queries.callCount(), 3)
 })
@@ -128,5 +142,50 @@ test('API 缺参或周期无效时返回 400，不查询 D1', async t => {
   ]) {
     assert.equal((await getData(params)).status, 400)
   }
+  assert.equal(queries.callCount(), 0)
+})
+
+test('非法区间、筛选、重复参数和未知参数在读缓存或查询 D1 前被拒绝', async t => {
+  const queries = setup(t)
+  const open = t.mock.fn()
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'caches')
+  Object.defineProperty(globalThis, 'caches', { configurable: true, value: { open } })
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'caches', previous)
+    else delete globalThis.caches
+  })
+  const base = 'https://example.org/api/v1/toplist?list_date=2024-02-29&period_type=day&'
+  for (const extra of [
+    'rank_from=2',
+    'rank_to=3',
+    'rank_from=3&rank_to=2',
+    'rank_from=1&rank_to=2.0',
+    'rank_from=0&rank_to=2',
+    'rank_from=1&rank_to=9007199254740992',
+    'gallery_id=0',
+    'gallery_id=2&gallery_id=-1',
+    'gallery_id=1,2',
+    'gallery_id=',
+    'limit=0',
+    'limit=1e2',
+    'limit=+2',
+    'limit=10&limit=5',
+    'after_rank=-1',
+    'after_rank=2x',
+    'tag=a%2Cb',
+    'tag=A&tag=B',
+    'gallery_type=',
+    'tag=%20',
+    'gallery_type=Art&gallery_type=Art',
+    'period_type=day',
+    'list_date=2024-02-29',
+    'page=1',
+    'unknown=x',
+  ]) {
+    const response = await GET(new Request(base + extra))
+    assert.equal(response.status, 400, extra)
+    assert.equal(typeof (await response.json()).error, 'string')
+  }
+  assert.equal(open.mock.callCount(), 0)
   assert.equal(queries.callCount(), 0)
 })

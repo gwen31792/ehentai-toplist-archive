@@ -14,7 +14,7 @@ import { NextIntlClientProvider } from 'next-intl'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 import { migrateToplist } from '../../../packages/db/sql/migrate-toplist.mjs'
-import { GET } from '../src/app/api/data/route.ts'
+import { GET } from '../src/app/api/v1/toplist/route.ts'
 import { TableStoreProvider } from '../src/components/table-store-provider.tsx'
 import { createTableStore } from '../src/lib/stores/table-store.ts'
 import { buildColumnFilters, filterTags, filterType } from '../src/lib/table-filters.ts'
@@ -100,7 +100,8 @@ test('页面与 API 四榜各 1,000 行，联合索引按榜单顺序读取，�
   db.exec(
     'UPDATE galleries SET rating = 4.51 WHERE gallery_id = 1; UPDATE galleries SET rating = 0 WHERE gallery_id = 2',
   )
-  const request = period => GET(new Request(`https://example.org/api/data?list_date=${date}&period_type=${period}`))
+  const request = period =>
+    GET(new Request(`https://example.org/api/v1/toplist?list_date=${date}&period_type=${period}&limit=1000`))
   // 即使当天四榜已经写满，也要等到下一次 UTC 零点才能公开查询。
   for (const period of TOPLIST_PERIOD_TYPES) assert.equal((await request(period)).status, 400)
   assert.equal(plans.length, 0)
@@ -131,7 +132,19 @@ test('页面与 API 四榜各 1,000 行，联合索引按榜单顺序读取，�
       const response = await request(period)
       assert.equal(response.status, 200)
       const body = await response.text()
-      assert.deepEqual(JSON.parse(body), items)
+      const result = JSON.parse(body)
+      assert.equal(result.archived_count, 1000)
+      assert.equal(result.next, null)
+      assert.deepEqual(
+        result.items,
+        items.map(({ rank, gallery_id, gallery_name, points, gallery_url }) => ({
+          rank,
+          gallery_id,
+          gallery_name,
+          points,
+          gallery_url,
+        })),
+      )
       if (stage === 'old') before.set(period, body)
       else {
         assert.equal(body, before.get(period))
@@ -173,11 +186,108 @@ test('画廊表有无旧积分列都不影响网页和 API 的跨榜积分、零
       assert.equal(items.at(-1).gallery_id, 1000)
       assert.equal(items.at(-1).points, expected)
       const response = await GET(
-        new Request(`https://example.org/api/data?list_date=${listDate}&period_type=${period}`),
+        new Request(`https://example.org/api/v1/toplist?list_date=${listDate}&period_type=${period}&gallery_id=1000`),
       )
       assert.equal(response.status, 200)
-      assert.deepEqual(await response.json(), items)
+      const result = await response.json()
+      assert.equal(result.archived_count, items.length)
+      assert.equal(result.matched_count, 1)
+      assert.equal(result.items[0].rank, items.at(-1).rank)
+      assert.equal(result.items[0].points, expected)
     }
+  }
+})
+
+test('默认按实际条数分页，明确名次时不补位，整段缺页与缺详情分别处理', async t => {
+  const { db, plans } = setup(t)
+  t.mock.timers.tick(86400000)
+  db.exec(`
+    DELETE FROM toplist_items_2026 WHERE list_date='${date}' AND period_type='day'
+      AND (rank=3 OR rank BETWEEN 401 AND 450);
+    UPDATE galleries SET gallery_url='https://e-hentai.org/g/999/abcd/' WHERE gallery_id=200;
+  `)
+  const base = `https://example.org/api/v1/toplist?list_date=${date}&period_type=day`
+  const read = async suffix => (await GET(new Request(base + suffix))).json()
+  const first = await read('')
+  assert.equal(first.items.length, 20)
+  assert.equal(first.items.at(-1).rank, 21)
+  assert.equal(first.rank_from, null)
+  assert.equal(first.rank_to, null)
+  assert.equal(new URL(first.next).searchParams.get('after_rank'), '21')
+  const top = await read('&rank_from=1&rank_to=20')
+  assert.equal(top.items.length, 19)
+  assert.equal(top.next, null)
+  const gap = await read('&rank_from=401&rank_to=450')
+  assert.equal(gap.archived_count, 949)
+  assert.equal(gap.range_count, 0)
+  assert.deepEqual(gap.items, [])
+  assert.equal(gap.next, null)
+  const missing = await read('&rank_from=200&rank_to=201')
+  assert.equal(missing.items[0].gallery_url, null)
+  assert.deepEqual(missing.items[1], {
+    rank: 201,
+    gallery_id: 201,
+    gallery_name: 'ID 201',
+    points: 799,
+    gallery_url: null,
+  })
+  assert.equal(plans.length, 4)
+})
+
+test('名次、多个 ID、类型和原文标签组合后翻页，跨过整段缺页也不丢失原始条件', async t => {
+  const { db, plans } = setup(t)
+  t.mock.timers.tick(86400000)
+  db.exec(`
+    DELETE FROM toplist_items_2026 WHERE list_date='${date}' AND period_type='day' AND rank BETWEEN 401 AND 450;
+    UPDATE galleries SET gallery_type=' Manga ', tags='a:test, l:chinese , a:other', tags_zh='l:中文';
+    UPDATE galleries SET tags='l:chinese text' WHERE gallery_id=399;
+    UPDATE galleries SET gallery_type='Art' WHERE gallery_id=452;
+  `)
+  const params = new URLSearchParams({
+    list_date: date,
+    period_type: 'day',
+    rank_from: '398',
+    rank_to: '454',
+    gallery_type: ' Manga ',
+    tag: ' l:chinese ',
+    limit: '1',
+  })
+  const ids = ['455', '453', '398', '398', '399', '400', '451', '452', '397']
+  for (const id of ids) params.append('gallery_id', id)
+  let url = 'https://example.org/api/v1/toplist?' + params
+  const ranks = []
+  while (url) {
+    const result = await (await GET(new Request(url))).json()
+    assert.equal(result.archived_count, 950)
+    assert.equal(result.range_count, 7)
+    assert.equal(result.matched_count, 4)
+    assert.equal(result.items.length, 1)
+    ranks.push(result.items[0].rank)
+    assert.ok(ranks.length <= 4)
+    url = result.next
+    if (url) {
+      const next = new URL(url)
+      assert.equal(next.origin, 'https://ehentai-toplist-archive.com')
+      assert.equal(next.pathname, '/api/v1/toplist')
+      params.set('after_rank', String(ranks.at(-1)))
+      assert.deepEqual([...next.searchParams], [...params])
+    }
+  }
+  assert.deepEqual(ranks, [398, 400, 451, 453])
+  assert.equal(plans.length, 4)
+  for (const [name, value] of [
+    ['tag', 'l:中文'],
+    ['tag', 'l:Chinese'],
+    ['gallery_type', 'manga'],
+    ['after_rank', '453'],
+  ]) {
+    const query = new URLSearchParams(params)
+    query.delete('after_rank')
+    query.set(name, value)
+    const result = await (await GET(new Request('https://example.org/api/v1/toplist?' + query))).json()
+    assert.deepEqual(result.items, [])
+    assert.equal(result.matched_count, name === 'after_rank' ? 4 : 0)
+    assert.equal(result.next, null)
   }
 })
 

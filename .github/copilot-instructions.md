@@ -2,14 +2,14 @@
 
 ## Big picture
 - Nx monorepo: `apps/web` (Next.js App Router on Cloudflare Workers), `apps/crawler` (scheduled/queue Worker), `packages/db` (Drizzle schema + shared Zod/types).
-- Data flow: crawler writes `galleries` + yearly partitions `toplist_items_YYYY`; web serves `GET /api/data` to join and render in a TanStack table.
+- Data flow: the homepage and `GET /api/v1/toplist` use the same server-side query. The TanStack table uses full rows and the API returns a filtered page of compact items.
 
 ## Cloudflare runtime guardrails
 - Workers runtime only (web + crawler): avoid Node.js APIs; prefer Web Platform APIs.
 - Never cache cross-request bindings/clients: in the crawler always build DB/DO stubs from the current `env` (see `apps/crawler/src/utils.ts`).
 
 ## Database access patterns
-- Web (API routes): always use `createDbClient(getCloudflareContext().env)` (see `apps/web/src/app/api/data/route.ts`).
+- Web (API routes): reuse `queryToplistItems` from `apps/web/src/lib/toplist-data.ts`, which calls `createDbClient(getCloudflareContext().env)`.
 - Crawler: use `getDbClient(env)` (wraps `createDbClient(env)`), and keep writes batched to reduce D1 timeouts.
 - Year partitions: resolve with `getToplistItemsTableByYear(list_date)`; inputs are date strings like `YYYY-MM-DD`.
 
@@ -28,7 +28,7 @@
 
 ## Validation & types
 
-Web 页面与 API 共用 `apps/web/src/lib/url-params.ts` 中的日期和周期校验函数，不引入 Zod。页面只回退缺失或无效的字段。`GET /api/data` 缺参或参数无效时在查询 D1 前返回 400，合法空榜返回 200 和 `[]`。
+Web 页面与 API 共用 `apps/web/src/lib/url-params.ts` 中的日期和周期校验函数，不引入 Zod。页面只回退缺失或无效的字段。`GET /api/v1/toplist` 参数无效时在查询 D1 前返回 400，合法空榜返回 200 和含空 `items` 的对象。规范维护在 `docs/toplist.openapi.yaml`。
 
 **Crawler**：使用 Zod 验证外部 HTML 解析结果（`apps/crawler/src/schemas.ts`），解析失败抛出明确错误。
 

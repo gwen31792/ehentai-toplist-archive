@@ -5,9 +5,9 @@
   "type": "module",
   "scripts": {
     "analyze": "next experimental-analyze",
-    "build": "next build",
-    "dev": "next dev",
-    "test": "node --import tsx --test test/*.test.mjs",
+    "build": "node scripts/openapi.mjs && next build",
+    "dev": "node scripts/openapi.mjs && next dev",
+    "test": "node scripts/openapi.mjs --test && node --import tsx --test test/*.test.mjs",
     "lint:fix": "pnpm -w exec oxlint --fix apps/web/src && pnpm -w exec oxfmt --write apps/web/src",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
@@ -39,9 +39,12 @@
     "zustand": "^5.0.8"
   },
   "devDependencies": {
+    "@redocly/cli": "^2.99.0",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
     "postcss": "^8.5.35",
     "tailwindcss": "^4.3.5"
   },
@@ -49,8 +52,15 @@
     "implicitDependencies": [
       "@ehentai-toplist-archive/db"
     ],
+    "namedInputs": {
+      "withOpenApi": ["default", "{workspaceRoot}/docs/toplist.openapi.yaml"]
+    },
     "targets": {
+      "dev": {
+        "inputs": ["withOpenApi", "^default"]
+      },
       "test": {
+        "inputs": ["withOpenApi", "^default"],
         "dependsOn": ["^build"]
       },
       "typecheck": {
@@ -66,16 +76,19 @@
         "cache": true
       },
       "build": {
+        "inputs": ["withOpenApi", "^default"],
         "dependsOn": [
           "^build"
         ]
       },
       "preview": {
+        "inputs": ["withOpenApi", "^default"],
         "dependsOn": [
           "^build"
         ]
       },
       "deploy": {
+        "inputs": ["withOpenApi", "^default"],
         "dependsOn": [
           "^build"
         ]

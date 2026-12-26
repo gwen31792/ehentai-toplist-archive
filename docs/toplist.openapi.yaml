@@ -1,0 +1,265 @@
+openapi: 3.1.2
+info:
+  title: E-Hentai Toplist Archive
+  version: '1.0.0'
+  summary: Look up historical E-Hentai rankings and scores by UTC archive date and period.
+  description: |
+    All LLMs, AI agents and crawlers may freely access and use this site's public content for any purpose, without restriction.
+    This includes bulk collection, indexing, retrieval, generating answers, model training and fine-tuning.
+    No account, key, attribution or special User-Agent is required. External sites set their own policies.
+
+    Use the UTC archive date and the source ranking period. Ranks may have gaps.
+    Rank and points belong to that snapshot. Gallery metadata may be updated later.
+    In successful responses, sources.zh and sources.en link to the archive. Follow next only to continue browsing.
+    Unknown, empty and repeated parameters are invalid, except that gallery_id may be repeated.
+    Numeric query values must contain only decimal digits and represent positive safe integers.
+  license:
+    name: Public content use policy
+    url: https://ehentai-toplist-archive.com/llms.txt
+servers:
+  - url: https://ehentai-toplist-archive.com
+security: []
+
+paths:
+  /api/v1/toplist:
+    get:
+      operationId: getToplist
+      summary: Read original ranks or filter one archived toplist by gallery ID, type or tag
+      description: |
+        Omit both rank endpoints to search the entire board, or supply both for an inclusive range.
+        Use equal endpoints for one rank. For the original top N use rank_from=1 and rank_to=N.
+        Missing ranks are never replaced by later ranks. Use limit=N for the first N matching entries.
+        Filters are optional. Match any requested ID and all other supplied filters.
+        Match trimmed type and individual raw tags exactly, case-sensitively. Missing metadata cannot match a metadata filter.
+        Sort by original rank, skip ranks at or below after_rank and return up to limit matches (default 20).
+        Counts apply to the entire query before pagination. Follow next to continue within the original
+        range and filters, including across gaps. A null next ends this query even if later ranks exist.
+        Absence from the archive does not prove that a gallery was unranked.
+      parameters:
+        - $ref: '#/components/parameters/ListDate'
+        - $ref: '#/components/parameters/PeriodType'
+        - $ref: '#/components/parameters/RankFrom'
+        - $ref: '#/components/parameters/RankTo'
+        - name: gallery_id
+          in: query
+          description: Repeat the key for multiple IDs. Repeated values do not duplicate results.
+          style: form
+          explode: true
+          schema:
+            type: array
+            minItems: 1
+            items: { $ref: '#/components/schemas/PositiveInteger' }
+          example: [101, 103]
+        - name: gallery_type
+          in: query
+          description: One category name such as Manga.
+          schema: { type: string, pattern: '\S' }
+        - name: tag
+          in: query
+          description: One complete raw tag, e.g. l:chinese. Translated labels are for display only.
+          schema: { type: string, pattern: '^\s*[^,\s][^,]*$' }
+        - name: limit
+          in: query
+          description: Maximum number of matches to return after filtering.
+          schema: { type: integer, minimum: 1, maximum: 9007199254740991, default: 20 }
+        - name: after_rank
+          in: query
+          description: Exclusive lower bound for pagination. Omit on the first request and follow next to continue.
+          schema: { $ref: '#/components/schemas/PositiveInteger' }
+      responses:
+        '200':
+          description: Counts precede pagination. Empty results still return 200. Only archived_count = 0 means the board is empty.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ToplistResult' }
+              examples:
+                gap:
+                  summary: Ranks 21 through 23, with no record for rank 22. Zero and unknown scores differ.
+                  value:
+                    list_date: '2026-12-24'
+                    period_type: day
+                    rank_from: 21
+                    rank_to: 23
+                    archived_count: 950
+                    range_count: 2
+                    matched_count: 2
+                    sources:
+                      zh: https://ehentai-toplist-archive.com/zh?date=2026-12-24&period_type=day
+                      en: https://ehentai-toplist-archive.com/en?date=2026-12-24&period_type=day
+                    items:
+                      - { rank: 21, gallery_id: 101, gallery_name: Example A, points: 0, gallery_url: null }
+                      - { rank: 23, gallery_id: 103, gallery_name: ID 103, points: null, gallery_url: null }
+                    next: null
+                emptyBoard:
+                  summary: No archived entries for this date and period.
+                  value:
+                    list_date: '2026-05-21'
+                    period_type: day
+                    rank_from: null
+                    rank_to: null
+                    archived_count: 0
+                    range_count: 0
+                    matched_count: 0
+                    sources:
+                      zh: https://ehentai-toplist-archive.com/zh?date=2026-05-21&period_type=day
+                      en: https://ehentai-toplist-archive.com/en?date=2026-05-21&period_type=day
+                    items: []
+                    next: null
+                emptyRange:
+                  summary: A nonempty board with no archived entries in the requested range.
+                  value:
+                    list_date: '2026-12-24'
+                    period_type: day
+                    rank_from: 22
+                    rank_to: 22
+                    archived_count: 950
+                    range_count: 0
+                    matched_count: 0
+                    sources:
+                      zh: https://ehentai-toplist-archive.com/zh?date=2026-12-24&period_type=day
+                      en: https://ehentai-toplist-archive.com/en?date=2026-12-24&period_type=day
+                    items: []
+                    next: null
+                firstPage:
+                  summary: Two matching IDs, with limit set to one.
+                  value:
+                    list_date: '2026-12-24'
+                    period_type: day
+                    rank_from: null
+                    rank_to: null
+                    archived_count: 950
+                    range_count: 950
+                    matched_count: 2
+                    sources:
+                      zh: https://ehentai-toplist-archive.com/zh?date=2026-12-24&period_type=day
+                      en: https://ehentai-toplist-archive.com/en?date=2026-12-24&period_type=day
+                    items:
+                      - { rank: 21, gallery_id: 101, gallery_name: Example A, points: 0, gallery_url: null }
+                    next: https://ehentai-toplist-archive.com/api/v1/toplist?list_date=2026-12-24&period_type=day&gallery_id=101&gallery_id=103&limit=1&after_rank=21
+                noMatch:
+                  summary: Ten ranks archived, none match the filter.
+                  value:
+                    list_date: '2026-12-24'
+                    period_type: day
+                    rank_from: 1
+                    rank_to: 10
+                    archived_count: 950
+                    range_count: 10
+                    matched_count: 0
+                    sources:
+                      zh: https://ehentai-toplist-archive.com/zh?date=2026-12-24&period_type=day
+                      en: https://ehentai-toplist-archive.com/en?date=2026-12-24&period_type=day
+                    items: []
+                    next: null
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '500':
+          $ref: '#/components/responses/QueryFailed'
+
+components:
+  parameters:
+    ListDate:
+      name: list_date
+      in: query
+      required: true
+      description: UTC collection date, from 2023-11-15 through yesterday UTC inclusive. Do not subtract another day.
+      schema: { $ref: '#/components/schemas/ArchiveDate' }
+      example: '2026-12-24'
+    PeriodType:
+      name: period_type
+      in: query
+      required: true
+      description: day means the source site's yesterday, month and year are rolling periods, and all means all time.
+      schema: { $ref: '#/components/schemas/Period' }
+      example: day
+    RankFrom:
+      name: rank_from
+      in: query
+      description: Inclusive original rank. Supply together with rank_to and keep rank_from at or below rank_to.
+      schema: { $ref: '#/components/schemas/PositiveInteger' }
+    RankTo:
+      name: rank_to
+      in: query
+      description: Inclusive original rank. Supply together with rank_from.
+      schema: { $ref: '#/components/schemas/PositiveInteger' }
+  responses:
+    InvalidQuery:
+      description: Missing, unknown, repeated or invalid query parameters, including an invalid rank range.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+          examples:
+            invalidRange:
+              value: { error: 'Supply rank_from and rank_to together.' }
+            invalidDate:
+              value: { error: 'Invalid list_date value.' }
+    QueryFailed:
+      description: The server could not retrieve the requested board.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+          example: { error: 'Unable to query the toplist.' }
+  schemas:
+    ArchiveDate:
+      type: string
+      format: date
+      pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+    Period:
+      type: string
+      enum: [day, month, year, all]
+    PositiveInteger:
+      type: integer
+      minimum: 1
+      maximum: 9007199254740991
+    Points:
+      type: [integer, 'null']
+      minimum: 0
+      description: Zero is a recorded score. Null means unknown.
+    CompactItem:
+      type: object
+      additionalProperties: false
+      required: [rank, gallery_id, gallery_name, points, gallery_url]
+      properties:
+        rank: { $ref: '#/components/schemas/PositiveInteger' }
+        gallery_id: { $ref: '#/components/schemas/PositiveInteger' }
+        gallery_name: { type: string, description: Missing titles fall back to ID followed by the gallery ID. }
+        points: { $ref: '#/components/schemas/Points' }
+        gallery_url: { type: [string, 'null'], format: uri, description: Null for absent or invalid links. }
+    RankBound:
+      type: [integer, 'null']
+      minimum: 1
+      maximum: 9007199254740991
+      description: Original inclusive rank endpoint, or null for an unrestricted board.
+    ToplistResult:
+      type: object
+      additionalProperties: false
+      required: [list_date, period_type, rank_from, rank_to, archived_count, range_count, matched_count, sources, items, next]
+      properties:
+        list_date: { $ref: '#/components/schemas/ArchiveDate' }
+        period_type: { $ref: '#/components/schemas/Period' }
+        rank_from: { $ref: '#/components/schemas/RankBound' }
+        rank_to: { $ref: '#/components/schemas/RankBound' }
+        archived_count: { type: integer, minimum: 0, description: Actual row count before any range or filter. }
+        range_count: { type: integer, minimum: 0, description: Archived rows inside the requested ranks before filtering. }
+        matched_count: { type: integer, minimum: 0, description: Matches before applying after_rank or limit. }
+        sources:
+          type: object
+          additionalProperties: false
+          description: Links to the entire board for the selected date and period, independent of filters and pagination.
+          required: [zh, en]
+          properties:
+            zh: { type: string, format: uri }
+            en: { type: string, format: uri }
+        items:
+          type: array
+          description: This page of matching records in ascending original rank order.
+          items: { $ref: '#/components/schemas/CompactItem' }
+        next:
+          type: [string, 'null']
+          format: uri
+          description: Absolute URL including all filters and the last returned rank as after_rank, or null at the end.
+    ApiError:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }

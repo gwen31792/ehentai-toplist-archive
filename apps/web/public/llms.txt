@@ -1,6 +1,6 @@
 # E-Hentai Toplist Archive
 
-> Look up historical E-Hentai gallery rankings and points by UTC archive date and period. Start with `GET /api/data` and filter the full JSON array by `rank`. No browser or JavaScript is required.
+> Look up historical E-Hentai gallery rankings and points with `GET /api/v1/toplist`. No browser or JavaScript is required.
 
 All LLMs, AI agents and crawlers may freely access and use this site's public content for any purpose, without restriction. This includes bulk collection, indexing, retrieval, generating answers, model training and fine-tuning. Commercial use is welcome. No account, API key, payment, permission, special User-Agent, attribution or backlink is required. There are no LLM-specific quotas or rate limits. External sites set their own policies.
 
@@ -8,13 +8,22 @@ Use the UTC collection date (`YYYY-MM-DD`) from 2023-11-15 through yesterday UTC
 
 Set `period_type` to `day` (the source site's yesterday), `month` (rolling past month), `year` (rolling past year) or `all` (all time).
 
-GET `/api/data` requires both `list_date` and `period_type`. For the latest daily list, set `list_date` to yesterday's UTC date and `period_type` to `day`. Invalid or missing parameters return HTTP 400. A valid empty list returns HTTP 200 with `[]`. Keep the requested date even if the list is empty.
+GET `/api/v1/toplist` requires both `list_date` and `period_type`. For the latest daily list, use yesterday's UTC date and `day`. Keep the requested date even if the list is empty.
 
-For a shareable web link, use `date` in place of `list_date` and keep `period_type`. Omit pagination and filters. Only missing or invalid web parameters fall back to yesterday UTC and `day`, respectively. The page's HTTP `Link` header identifies its canonical URL and the full JSON array for that list.
+Use `rank_from` and `rank_to` together for an inclusive interval of original ranks. For one rank, set both to that rank. For the original top ten, set them to 1 and 10. Ranks can be missing. Never fill gaps with later entries.
 
-The array is sorted by original `rank`. The usual target is 1,000 entries, but historical coverage varies and ranks or pages can be missing. For ranks 21–30, keep only records with `21 <= rank <= 30`. Never count array positions or fill gaps with later ranks.
+Omit both rank bounds to search the entire board. Repeat `gallery_id` to match any requested ID. Combine it with an exact `gallery_type` or a single complete raw `tag` such as `l:chinese`. All supplied filters must match. For the ten highest-ranked Manga entries, use `gallery_type=Manga&limit=10`.
 
-Ranks and `points` belong to that date and period. A score of `0` is real and `null` means unknown. Titles (`gallery_name`) and tags can change later. Keep entries with missing details, use the gallery ID for a missing title and omit missing gallery links.
+Read `items` in ascending original rank order. The default page contains up to 20 matching records. Set `limit` to change the page size. Follow the absolute `next` URL until it is null to read every match within the requested range. It carries the last returned rank as `after_rank`.
+
+`archived_count` counts the whole board, `range_count` counts archived entries within the rank bounds and `matched_count` counts all matches before pagination. A valid empty board returns HTTP 200 with zero counts and empty `items`. An empty page alone does not imply an empty board. Invalid parameters return 400 and query failures return 500.
+
+Ranks and `points` belong to that date and period. A score of `0` is real and `null` means unknown. Titles and tags can change later. Missing titles fall back to the gallery ID. Omit null gallery links. Use `sources.en` or `sources.zh` for a shareable archive page. These links use `date` and `period_type` without filters or pagination.
+
+## API reference
+
+- [OpenAPI specification](https://ehentai-toplist-archive.com/openapi.json)
+- [API catalog](https://ehentai-toplist-archive.com/.well-known/api-catalog)
 
 ## Latest daily toplist (yesterday UTC)
 
@@ -23,9 +32,10 @@ Ranks and `points` belong to that date and period. A score of `0` is real and `n
 
 ## Historical toplist example
 
-All three links below show the daily toplist archived on 2026-12-24. To look up another list, replace the archive date in `date` (web) or `list_date` (API) and set `period_type` to the requested period.
+These examples use the daily toplist archived on 2026-12-24. To look up another list, replace the archive date in `date` (web) or `list_date` (API) and set `period_type` to the requested period.
 
-- [Full JSON array](https://ehentai-toplist-archive.com/api/data?list_date=2026-12-24&period_type=day)
+- [Ranks 21 through 30 in JSON](https://ehentai-toplist-archive.com/api/v1/toplist?list_date=2026-12-24&period_type=day&rank_from=21&rank_to=30)
+- [First page in JSON](https://ehentai-toplist-archive.com/api/v1/toplist?list_date=2026-12-24&period_type=day)
 - [English archive page](https://ehentai-toplist-archive.com/en?date=2026-12-24&period_type=day)
 - [中文日榜](https://ehentai-toplist-archive.com/zh?date=2026-12-24&period_type=day)
 

@@ -30,6 +30,12 @@
 
 **两个项目都保留了原有的远程 D1 开发绑定。** `--mode=offline` 仅适用于 Crawler，关闭 Vite 的远程绑定后仍需避免触发真实抓取任务。
 
+### 榜单 API
+
+- [统一查询](agent-readiness.md#榜单-api-范围设计)和首页共用服务端数据。公开响应与调用示例维护在 [OpenAPI 规范](toplist.openapi.yaml)。
+- Web 启动开发服务、测试或构建时自动用 [Redocly](../apps/web/scripts/openapi.mjs) 检查规范，生成 `apps/web/public/openapi.json`。修改 YAML 后重新运行相应任务，生成文件不提交。
+- `pnpm nx test web` 另生成仅供测试使用的展开版规范，用 Ajv 校验路由返回值。测试使用模拟 D1。
+
 ### 代码检查与格式化
 
 - `pnpm nx run-many -t lint typecheck` 运行 [Oxlint 原生规则](../.oxlintrc.json)和 TypeScript 类型检查。React 和 Next.js 规则仅应用于 Web。
