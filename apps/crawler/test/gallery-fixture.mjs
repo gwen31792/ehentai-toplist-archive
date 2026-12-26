@@ -18,6 +18,7 @@ export function setup(t, fetch) {
       published_time TEXT, uploader TEXT, gallery_length INTEGER, rating REAL,
       torrents_url TEXT, preview_url TEXT, gallery_url TEXT, updated_at TEXT, created_at TEXT
     );
+    ${sql('create-gallery-preview-assets-table.sql')}
     ${sql('create-toplist-table.sql').replaceAll('{YEAR}', '2026')}
     ${sql('create-toplist-crawl-runs.sql')}
   `)

@@ -1,5 +1,5 @@
 import { galleriesTable, galleryPreviewAssetsTable } from '@ehentai-toplist-archive/db'
-import { and, eq, isNotNull, isNull, ne, or } from 'drizzle-orm'
+import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm'
 import { imageDimensionsFromStream } from 'image-dimensions'
 
 import { previewUrlSchema } from './schemas'
@@ -36,10 +36,6 @@ interface PreviewAssetMetadata {
   byte_size: number | null
 }
 
-function getCurrentTimestamp(): string {
-  return new Date().toISOString()
-}
-
 function normalizeContentType(contentType: string | null): string | null {
   // 只持久化 MIME 主体，去掉 charset 等参数，方便后续 Web 侧直接使用或比较。
   return contentType?.split(';')[0]?.trim().toLowerCase() || null
@@ -53,11 +49,6 @@ function parsePositiveInteger(value: string | null): number | null {
   // 响应头来自外部站点，只接受安全的正整数，避免把异常 header 写成有效字节数。
   const parsed = Number.parseInt(value, 10)
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
-}
-
-function getPreviewAssetSourceText(sourceUrl: string | null | undefined): string | null {
-  const normalized = sourceUrl?.trim()
-  return normalized || null
 }
 
 function formatPreviewAssetError(error: unknown): string {
@@ -149,163 +140,71 @@ async function runWithConcurrency<T>(
   await Promise.all(workers)
 }
 
-// 对传入的预览图 URL 执行一次完整探测；无效/过期/抓取失败会落库成终态，写库错误交给调用方记录。
+// 先排除已过期的任务，避免为旧图发起请求。写入时还要防止探测期间换图或删除画廊。
 export async function syncGalleryPreviewAsset(env: Env, input: PreviewAssetInput): Promise<PreviewAssetSyncResult> {
-  const sourceUrl = getPreviewAssetSourceText(input.source_url)
-
+  const sourceUrl = input.source_url
   if (!sourceUrl) {
     throw new Error('Preview asset source URL is empty.')
   }
 
   const db = getDbClient(env)
-
-  // 队列查询和图片探测之间可能间隔较久，写入前重新读取当前 URL，防止过期尺寸覆盖新图。
-  const currentGallery = await retryD1Operation(() =>
-    db
-      .select({ preview_url: galleriesTable.preview_url })
-      .from(galleriesTable)
-      .where(eq(galleriesTable.gallery_id, input.gallery_id))
-      .get(),
+  // 缓存键与待同步查询、Web 关联使用同一份原始地址，只在请求前去除首尾空白。
+  const current = and(eq(galleriesTable.gallery_id, input.gallery_id), eq(galleriesTable.preview_url, sourceUrl))
+  const gallery = await retryD1Operation(() =>
+    db.select({ gallery_id: galleriesTable.gallery_id }).from(galleriesTable).where(current).get(),
   )
+  if (!gallery) return { status: 'skipped', reason: 'stale-url' }
 
-  // 预览图尺寸必须绑定当前持久化 URL；过期输入只记录旧 URL，下一轮会处理新的当前 URL。
-  if (getPreviewAssetSourceText(currentGallery?.preview_url) !== sourceUrl) {
-    const updatedAt = getCurrentTimestamp()
+  const previewUrl = previewUrlSchema.safeParse(sourceUrl.trim())
+  let result: PreviewAssetSyncResult = { status: 'skipped', reason: 'invalid-url' }
+  let metadata: PreviewAssetMetadata | undefined
 
-    await retryD1Operation(() =>
-      db
-        .insert(galleryPreviewAssetsTable)
-        .values({
-          gallery_id: input.gallery_id,
-          source_url: sourceUrl,
-          width: null,
-          height: null,
-          mime_type: null,
-          byte_size: null,
-          sync_status: 'skipped',
-          updated_at: updatedAt,
-        })
-        .onConflictDoUpdate({
-          target: galleryPreviewAssetsTable.gallery_id,
-          set: {
-            source_url: sourceUrl,
-            width: null,
-            height: null,
-            mime_type: null,
-            byte_size: null,
-            sync_status: 'skipped',
-            updated_at: updatedAt,
-          },
-        }),
-    )
-
-    return { status: 'skipped', reason: 'stale-url' }
+  if (previewUrl.success) {
+    try {
+      metadata = await fetchPreviewAssetMetadata(env, previewUrl.data)
+      result = { status: 'synced' }
+    } catch (error) {
+      result = { status: 'failed', error: formatPreviewAssetError(error) }
+    }
   }
 
-  // 历史数据可能早于入库校验，访问前仍要排除外站地址和缺图占位值。
-  const previewUrl = previewUrlSchema.safeParse(sourceUrl)
-  if (!previewUrl.success) {
-    const updatedAt = getCurrentTimestamp()
+  // 用当前画廊作为 INSERT 的数据源，让首次写入和冲突更新都在同一条 SQL 内复查地址。
+  const asset = db
+    .select({
+      gallery_id: galleriesTable.gallery_id,
+      source_url: galleriesTable.preview_url,
+      width: sql`${metadata?.width ?? null}`.as('width'),
+      height: sql`${metadata?.height ?? null}`.as('height'),
+      mime_type: sql`${metadata?.mime_type ?? null}`.as('mime_type'),
+      byte_size: sql`${metadata?.byte_size ?? null}`.as('byte_size'),
+      sync_status: sql`${result.status}`.as('sync_status'),
+      updated_at: sql`${new Date().toISOString()}`.as('updated_at'),
+    })
+    .from(galleriesTable)
+    .where(current)
 
-    await retryD1Operation(() =>
-      db
-        .insert(galleryPreviewAssetsTable)
-        .values({
-          gallery_id: input.gallery_id,
-          source_url: sourceUrl,
-          width: null,
-          height: null,
-          mime_type: null,
-          byte_size: null,
-          sync_status: 'skipped',
-          updated_at: updatedAt,
-        })
-        .onConflictDoUpdate({
-          target: galleryPreviewAssetsTable.gallery_id,
-          set: {
-            source_url: sourceUrl,
-            width: null,
-            height: null,
-            mime_type: null,
-            byte_size: null,
-            sync_status: 'skipped',
-            updated_at: updatedAt,
-          },
-        }),
-    )
-
-    return { status: 'skipped', reason: 'invalid-url' }
-  }
-
-  let metadata: PreviewAssetMetadata
-
-  try {
-    metadata = await fetchPreviewAssetMetadata(env, previewUrl.data)
-  } catch (error) {
-    const errorMessage = formatPreviewAssetError(error)
-    const updatedAt = getCurrentTimestamp()
-
-    await retryD1Operation(() =>
-      db
-        .insert(galleryPreviewAssetsTable)
-        .values({
-          gallery_id: input.gallery_id,
-          source_url: sourceUrl,
-          width: null,
-          height: null,
-          mime_type: null,
-          byte_size: null,
-          sync_status: 'failed',
-          updated_at: updatedAt,
-        })
-        .onConflictDoUpdate({
-          target: galleryPreviewAssetsTable.gallery_id,
-          set: {
-            source_url: sourceUrl,
-            width: null,
-            height: null,
-            mime_type: null,
-            byte_size: null,
-            sync_status: 'failed',
-            updated_at: updatedAt,
-          },
-        }),
-    )
-
-    return { status: 'failed', error: errorMessage }
-  }
-
-  // gallery_id 是缓存表主键；同一个 gallery 的预览图变化时直接刷新派生元数据。
-  const updatedAt = getCurrentTimestamp()
-
-  await retryD1Operation(() =>
+  // 当前地址无效或探测失败时也要覆盖旧尺寸。地址过期时没有候选行，RETURNING 为空。
+  const saved = await retryD1Operation(() =>
     db
       .insert(galleryPreviewAssetsTable)
-      .values({
-        gallery_id: input.gallery_id,
-        source_url: sourceUrl,
-        width: metadata.width,
-        height: metadata.height,
-        mime_type: metadata.mime_type,
-        byte_size: metadata.byte_size,
-        sync_status: 'synced',
-        updated_at: updatedAt,
-      })
+      .select(asset)
       .onConflictDoUpdate({
         target: galleryPreviewAssetsTable.gallery_id,
         set: {
-          source_url: sourceUrl,
-          width: metadata.width,
-          height: metadata.height,
-          mime_type: metadata.mime_type,
-          byte_size: metadata.byte_size,
-          sync_status: 'synced',
-          updated_at: updatedAt,
+          source_url: sql`excluded.source_url`,
+          width: sql`excluded.width`,
+          height: sql`excluded.height`,
+          mime_type: sql`excluded.mime_type`,
+          byte_size: sql`excluded.byte_size`,
+          sync_status: sql`excluded.sync_status`,
+          updated_at: sql`excluded.updated_at`,
         },
-      }),
+      })
+      .returning({ gallery_id: galleryPreviewAssetsTable.gallery_id })
+      .get(),
   )
 
-  return { status: 'synced' }
+  return saved ? result : { status: 'skipped', reason: 'stale-url' }
 }
 
 // 独立队列入口：挑一小批待同步 gallery，以固定并发补齐缓存，并把失败限制在单条记录内。
@@ -349,7 +248,8 @@ export async function handleSyncPreviewAssets(env: Env, queuedAt = Date.now()): 
         return
       }
 
-      stats.skipped += 1
+      // 只有当前无效地址的跳过结果已落库，过期任务不能触发续跑。
+      if (result.reason === 'invalid-url') stats.skipped += 1
       console.warn('Skipped gallery preview asset sync.', {
         gallery_id: gallery.gallery_id,
         source_url: gallery.source_url,

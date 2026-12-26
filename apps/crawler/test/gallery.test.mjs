@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { parseToplistHtml, storeToplistGalleries } from '../src/crawl-toplist.ts'
-import { syncGalleryPreviewAsset } from '../src/preview-assets.ts'
+import { listGalleryPreviewAssetsToSync, syncGalleryPreviewAsset } from '../src/preview-assets.ts'
 import { parsedGallerySchema } from '../src/schemas.ts'
 import { utcDate } from '../src/toplist-plan.ts'
 import { handleUpdateGallery } from '../src/update-gallery.ts'
@@ -92,21 +91,136 @@ test('榜单拒绝空白标题、非法详情链接和非正整数页数', () =>
   assert.equal(parsed.gallery_url, galleryUrl)
 })
 
+const oldPreview = { gallery_id: 101, source_url: 'https://ehgt.org/old.webp' }
+const newPreview = { gallery_id: 101, source_url: 'https://ehgt.org/new.webp' }
+
+// 只提供 200×300 的 WebP 文件头，走实际的流式尺寸探测。
+function previewResponse() {
+  const header = Buffer.from('UklGRhYAAABXRUJQVlA4WAoAAAAAAAAAxwAAKwEA', 'base64')
+  return new Response(header, { headers: { 'Content-Type': 'Image/WebP; charset=binary', 'Content-Length': '1234' } })
+}
+
+function setupPreview(t, initial, fetch) {
+  const { db, env } = setup(t, fetch)
+  db.prepare('INSERT INTO galleries (gallery_id, preview_url) VALUES (?, ?)').run(
+    initial.gallery_id,
+    initial.source_url,
+  )
+  const cached = () => db.prepare('SELECT * FROM gallery_preview_assets WHERE gallery_id = ?').get(initial.gallery_id)
+  const change = url =>
+    db.prepare('UPDATE galleries SET preview_url = ? WHERE gallery_id = ?').run(url, initial.gallery_id)
+  return { db, env, cached, change }
+}
+
+test('旧任务不请求图片，也不改动新图的尺寸、状态和更新时间', async t => {
+  const fetch = t.mock.fn(previewResponse)
+  const { env, cached } = setupPreview(t, newPreview, fetch)
+  assert.deepEqual(await syncGalleryPreviewAsset(env, newPreview), { status: 'synced' })
+  const before = cached()
+  assert.deepEqual(
+    { ...before },
+    {
+      ...newPreview,
+      width: 200,
+      height: 300,
+      mime_type: 'image/webp',
+      byte_size: 1234,
+      sync_status: 'synced',
+      updated_at: new Date().toISOString(),
+    },
+  )
+  assert.deepEqual(await listGalleryPreviewAssetsToSync(env), [])
+  t.mock.timers.tick(1000)
+  assert.deepEqual(await syncGalleryPreviewAsset(env, oldPreview), { status: 'skipped', reason: 'stale-url' })
+  assert.equal(fetch.mock.callCount(), 1)
+  assert.deepEqual(cached(), before)
+  assert.deepEqual(await listGalleryPreviewAssetsToSync(env), [])
+})
+
+for (const { scenario, remove, cacheNew, fail } of [
+  { scenario: '换图且新图尚未同步' },
+  { scenario: '换图且新尺寸已写入', cacheNew: true },
+  { scenario: '换图后旧请求失败', cacheNew: true, fail: true },
+  { scenario: '画廊被删除', remove: true },
+]) {
+  test(`预览图请求期间${scenario}，旧结果不能插入或更新缓存`, async t => {
+    let beforeResponse
+    const { db, env, cached, change } = setupPreview(t, oldPreview, () => {
+      if (remove) db.exec('DELETE FROM galleries WHERE gallery_id = 101')
+      else change(newPreview.source_url)
+      if (cacheNew) {
+        db.prepare(`INSERT INTO gallery_preview_assets (gallery_id, source_url, width, height, updated_at)
+          VALUES (101, ?, 120, 180, 'previous')`).run(newPreview.source_url)
+      }
+      beforeResponse = cached()
+      return fail ? new Response(null, { status: 503 }) : previewResponse()
+    })
+    assert.deepEqual(await syncGalleryPreviewAsset(env, oldPreview), { status: 'skipped', reason: 'stale-url' })
+    assert.deepEqual(cached(), beforeResponse)
+    assert.deepEqual(await listGalleryPreviewAssetsToSync(env), remove || cacheNew ? [] : [newPreview])
+  })
+}
+
+test('无效地址在写入前被替换时，不为旧地址留下跳过记录', async t => {
+  const placeholder = { gallery_id: 101, source_url: 'unavailable' }
+  const fetch = t.mock.fn()
+  const { env, cached, change } = setupPreview(t, placeholder, fetch)
+  // 在最后一次独立读取之后才换图，确保写语句本身也检查地址。
+  const prepare = env.DB.prepare
+  env.DB.prepare = sql => {
+    if (/^insert /i.test(sql)) change(newPreview.source_url)
+    return prepare(sql)
+  }
+  assert.deepEqual(await syncGalleryPreviewAsset(env, placeholder), { status: 'skipped', reason: 'stale-url' })
+  assert.equal(fetch.mock.callCount(), 0)
+  assert.equal(cached(), undefined)
+  assert.deepEqual(await listGalleryPreviewAssetsToSync(env), [newPreview])
+})
+
+test('当前图片探测失败时清除旧尺寸并记录失败，换图后可再次同步', async t => {
+  const fetch = t.mock.fn(previewResponse)
+  const { env, cached, change } = setupPreview(t, oldPreview, fetch)
+  await syncGalleryPreviewAsset(env, oldPreview)
+  change(newPreview.source_url)
+  fetch.mock.mockImplementationOnce(() => new Response(null, { status: 503, statusText: 'Unavailable' }))
+  const result = await syncGalleryPreviewAsset(env, newPreview)
+  assert.equal(result.status, 'failed')
+  assert.match(result.error, /503/)
+  assert.deepEqual(
+    { ...cached() },
+    {
+      ...newPreview,
+      width: null,
+      height: null,
+      mime_type: null,
+      byte_size: null,
+      sync_status: 'failed',
+      updated_at: new Date().toISOString(),
+    },
+  )
+  assert.deepEqual(await listGalleryPreviewAssetsToSync(env), [])
+  change(oldPreview.source_url)
+  assert.deepEqual(await syncGalleryPreviewAsset(env, oldPreview), { status: 'synced' })
+  assert.equal(cached().width, 200)
+  assert.equal(cached().sync_status, 'synced')
+  assert.deepEqual(await listGalleryPreviewAssetsToSync(env), [])
+})
+
 test('预览图尺寸同步跳过历史外站链接和占位值，不发起请求', async t => {
   const fetch = t.mock.fn()
   const { db, env } = setup(t, fetch)
-  db.exec(
-    readFileSync(new URL('../../../packages/db/sql/create-gallery-preview-assets-table.sql', import.meta.url), 'utf8'),
-  )
   const insert = db.prepare('INSERT INTO galleries (gallery_id, preview_url) VALUES (?, ?)')
-  for (const [index, source_url] of ['unavailable', 'https://example.org/a', 'http://ehgt.org/a'].entries()) {
+  const invalidUrls = ['unavailable', 'https://example.org/a', 'http://ehgt.org/a', ' unavailable ']
+  for (const [index, source_url] of invalidUrls.entries()) {
     const gallery_id = index + 1
     insert.run(gallery_id, source_url)
     const result = await syncGalleryPreviewAsset(env, { gallery_id, source_url })
     assert.deepEqual(result, { status: 'skipped', reason: 'invalid-url' })
   }
   assert.equal(fetch.mock.callCount(), 0)
-  assert.equal(db.prepare("SELECT count(*) AS n FROM gallery_preview_assets WHERE sync_status = 'skipped'").get().n, 3)
+  const skipped = db.prepare("SELECT count(*) AS n FROM gallery_preview_assets WHERE sync_status = 'skipped'")
+  assert.equal(skipped.get().n, invalidUrls.length)
+  assert.deepEqual(await listGalleryPreviewAssetsToSync(env), [])
 })
 
 test('零种子也还原原站种子页链接，缺图占位值不覆盖已有预览图', async t => {
