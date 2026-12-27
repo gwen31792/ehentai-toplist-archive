@@ -17,6 +17,10 @@ export function toplistDataHref(date: string, period: PeriodType) {
   return `${TOPLIST_API_PATH}?${new URLSearchParams({ list_date: date, period_type: period })}`
 }
 
+export function toplistMarkdownHref(locale: string, date: string, period: PeriodType, page = 1) {
+  return `/${locale}/index.md${toplistSearch(date, period)}${page === 1 ? '' : `&page=${page}`}`
+}
+
 // 通过响应头提供查询说明、规范地址和同榜数据，保持用户看到的页面和交互不变。
 export function pageLinkHeader({ pathname, searchParams }: Pick<URL, 'pathname' | 'searchParams'>) {
   const locale = locales.find(lang => pathname === `/${lang}` || pathname === `/${lang}/about`)
@@ -31,7 +35,10 @@ export function pageLinkHeader({ pathname, searchParams }: Pick<URL, 'pathname' 
     })
     suffix = toplistSearch(selectedDateString, selectedType)
     links.push(`<${toplistDataHref(selectedDateString, selectedType)}>; rel="alternate"; type="application/json"`)
-    // 同榜 JSON 仍是唯一的替代表示。候选属于关联资源，使用当前页面语言。
+    // 两种替代格式都从整榜第一页开始，避免沿用网页偏好决定的页码。
+    links.push(
+      `<${toplistMarkdownHref(locale, selectedDateString, selectedType)}>; rel="alternate"; type="text/markdown"`,
+    )
     links.push(
       `<${toplistOptionsHref(selectedDateString, selectedType, locale)}>; rel="related"; type="application/json"`,
     )

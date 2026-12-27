@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { GET as getMarkdown } from '../src/app/[locale]/index.md/route.ts'
 import { GET as getOptions } from '../src/app/api/v1/toplist/options/route.ts'
 import { GET as getToplist } from '../src/app/api/v1/toplist/route.ts'
 import { TOPLIST_API_PATH, TOPLIST_OPTIONS_PATH } from '../src/lib/site.ts'
@@ -97,7 +98,7 @@ test('页面与 API 按日期和周期复用历史榜单，6 小时有效期只�
   assert.equal(raw.mock.callCount(), 3)
 })
 
-test('中英文引用链接不查 D1，页面和同榜 JSON、候选共用一次查询', async t => {
+test('中英文引用链接不查 D1，页面和同榜 JSON、候选、Markdown 共用一次查询', async t => {
   const { raw, writes } = setup(t)
   const date = '2026-06-14'
   const links = ['en', 'zh'].map(locale =>
@@ -114,6 +115,12 @@ test('中英文引用链接不查 D1，页面和同榜 JSON、候选共用一次
     const [, related] = link.match(/<([^>]+)>; rel="related"; type="application\/json"/)
     const options = await getOptions(new Request(new URL(related, 'https://example.org')))
     assert.equal((await options.json()).archived_count, items.length)
+    const [, markdown, locale] = link.match(/<(\/(en|zh)\/index\.md\?[^>]+)>; rel="alternate"; type="text\/markdown"/)
+    const md = await getMarkdown(new Request(new URL(markdown, 'https://example.org')), {
+      params: Promise.resolve({ locale }),
+    })
+    assert.equal(md.status, 200)
+    assert.match(await md.text(), /\| 1 \| 42 \| Gallery \|/)
     assert.deepEqual(
       body.items.map(item => item.gallery_id),
       items.map(item => item.gallery_id),

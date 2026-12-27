@@ -77,11 +77,17 @@ test('llms.txt 独立说明政策和查询方法，区分最新日榜和固定�
   }
   assert.doesNotMatch(body, /after_rank|gallery_id=/)
   assert.match(intro, /model training and fine-tuning/)
+  assert.match(intro, /Accept: text\/markdown/)
+  assert.match(intro, /Markdown lists 20 archived entries/)
   assert.doesNotMatch(body, /about#query/)
   assert.doesNotMatch(body, /\/api\/data|\/api\/toplist/)
   assert.deepEqual(links(reference), [origin + '/openapi.json', origin + '/.well-known/api-catalog'])
   assert.ok(!intro.includes(date))
-  assert.deepEqual(links(latest), [origin + '/api/v1/toplist/options', ...locales.map(locale => `${origin}/${locale}`)])
+  assert.deepEqual(links(latest), [
+    origin + '/api/v1/toplist/options',
+    ...locales.map(locale => `${origin}/${locale}`),
+    ...locales.map(locale => `${origin}/${locale}/index.md`),
+  ])
   assert.match(example, /^Historical toplist example/)
   assert.deepEqual(links(example), [
     origin + toplistDataHref(date, 'day') + '&rank_from=21&rank_to=30',
@@ -91,6 +97,7 @@ test('llms.txt 独立说明政策和查询方法，区分最新日榜和固定�
       + toplistDataHref(date, 'day')
       + '&locale=zh&gallery_type=Manga,Doujinshi&tag=p%3AWake%20Up%2C%20Girls%21,l%3A%E4%B8%AD%E6%96%87&tag_mode=or&view=full&limit=1',
     ...locales.map(locale => `${origin}/${locale}${toplistSearch(date, 'day')}`),
+    ...locales.map(locale => `${origin}/${locale}/index.md${toplistSearch(date, 'day')}`),
   ])
   assert.deepEqual(links(index), [origin + '/sitemap.xml'])
 })
@@ -169,6 +176,8 @@ test('语言代理匹配根路径和页面，跳过 API 和根目录文件', () 
   for (const path of [
     '/api/v1/toplist?list_date=2024-02-29&period_type=year',
     '/api/v1/toplist/options?locale=zh',
+    '/zh/index.md',
+    '/en/index.md?date=2024-02-29&period_type=month',
     '/.well-known/api-catalog',
     '/openapi.json',
     '/llms.txt',
@@ -224,13 +233,14 @@ test('关于页通过 HTTP 响应头提供说明，不附带榜单接口', () =>
   }
 })
 
-test('榜单响应头指向实际归档的中英文页面和 JSON，排除分页、筛选等个人参数', t => {
+test('榜单响应头指向实际归档的中英文页面、JSON 和 Markdown，排除分页、筛选等个人参数', t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-25T23:59:59Z') })
   const check = (locale, query, date, period) => {
     const suffix = `?date=${date}&period_type=${period}`
     assert.deepEqual(pageLinks(`/${locale}${query}`), [
       ...discovery,
       `</api/v1/toplist?list_date=${date}&period_type=${period}>; rel="alternate"; type="application/json"`,
+      `</${locale}/index.md${suffix}>; rel="alternate"; type="text/markdown"`,
       `</api/v1/toplist/options?list_date=${date}&period_type=${period}&locale=${locale}>; rel="related"; type="application/json"`,
       `<${origin}/${locale}${suffix}>; rel="canonical"`,
       ...locales.map(lang => `<${origin}/${lang}${suffix}>; rel="alternate"; hreflang="${lang}"`),

@@ -30,6 +30,10 @@ On either endpoint start with `page=1` and `limit=20` by default. `page_size` is
 
 Ranks and `points` belong to that date and period. Gallery metadata may be newer. Zero points and zero stars are real values. Null means unknown. Preserve date-only publication times. Missing titles fall back to the gallery ID. Omit null links. Use `sources.en` or `sources.zh` for a shareable archive page. These links use `date` and `period_type` without filters or pagination.
 
+For a readable table, open `/en/index.md` or `/zh/index.md` directly, or request `/en` or `/zh` with `Accept: text/markdown`. Use the web parameters `date`, `period_type` and `page`. Missing or invalid dates and periods fall back independently to yesterday UTC and `day`. Invalid or out-of-range page numbers return the first page.
+
+Markdown lists 20 archived entries per page regardless of cookies. It preserves original ranks and shows missing points as "Unknown" or "未知". Follow the Markdown pagination links to stay on the same archive date. For an exact rank range, filters or extra fields, use the JSON API.
+
 ## API reference
 
 - [OpenAPI specification](https://ehentai-toplist-archive.com/openapi.json)
@@ -40,6 +44,8 @@ Ranks and `points` belong to that date and period. Gallery metadata may be newer
 - [Latest daily filter options in JSON](https://ehentai-toplist-archive.com/api/v1/toplist/options)
 - [Latest daily toplist in English](https://ehentai-toplist-archive.com/en)
 - [最新日榜（中文）](https://ehentai-toplist-archive.com/zh)
+- [Latest daily toplist in Markdown](https://ehentai-toplist-archive.com/en/index.md)
+- [最新日榜（中文 Markdown）](https://ehentai-toplist-archive.com/zh/index.md)
 
 ## Historical toplist example
 
@@ -51,6 +57,8 @@ These examples use the daily toplist archived on 2026-12-24. To look up another 
 - [Filter by two types and two tags with full details](https://ehentai-toplist-archive.com/api/v1/toplist?list_date=2026-12-24&period_type=day&locale=zh&gallery_type=Manga,Doujinshi&tag=p%3AWake%20Up%2C%20Girls%21,l%3A%E4%B8%AD%E6%96%87&tag_mode=or&view=full&limit=1)
 - [English archive page](https://ehentai-toplist-archive.com/en?date=2026-12-24&period_type=day)
 - [中文日榜](https://ehentai-toplist-archive.com/zh?date=2026-12-24&period_type=day)
+- [English Markdown toplist](https://ehentai-toplist-archive.com/en/index.md?date=2026-12-24&period_type=day)
+- [中文日榜（Markdown）](https://ehentai-toplist-archive.com/zh/index.md?date=2026-12-24&period_type=day)
 
 ## Archive index
 
