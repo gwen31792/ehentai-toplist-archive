@@ -12,13 +12,23 @@ GET `/api/v1/toplist` requires both `list_date` and `period_type`. For the lates
 
 Use `rank_from` and `rank_to` together for an inclusive interval of original ranks. For one rank, set both to that rank. For the original top ten, set them to 1 and 10. Ranks can be missing. Never fill gaps with later entries.
 
-Omit both rank bounds to search the entire board. Repeat `gallery_id` to match any requested ID. Combine it with an exact `gallery_type` or a single complete raw `tag` such as `l:chinese`. All supplied filters must match. For the ten highest-ranked Manga entries, use `gallery_type=Manga&limit=10`.
+GET `/api/v1/toplist/options` lists archive dates, periods and available filters. Omit `list_date` or `period_type` to use yesterday UTC or `day` respectively. Read the resolved date and period from the response. An empty latest board stays empty. The archive range is inclusive.
 
-Read `items` in ascending original rank order. The default page contains up to 20 matching records. Set `limit` to change the page size. Follow the absolute `next` URL until it is null to read every match within the requested range. It carries the last returned rank as `after_rank`.
+Choose types from `gallery_types` and complete tags from `tags[].value`. Both come from the unfiltered board. A single `tag_search` substring matches complete tags ignoring case, including any commas. Only tags are searched and paginated. Every page contains all types. `tag_count` counts distinct tags before search, `matched_tag_count` counts matches before pagination.
 
-`archived_count` counts the whole board, `range_count` counts archived entries within the rank bounds and `matched_count` counts all matches before pagination. A valid empty board returns HTTP 200 with zero counts and empty `items`. An empty page alone does not imply an empty board. Invalid parameters return 400 and query failures return 500.
+Use the same `locale` in both requests. The default `en` matches original tags. Use `zh` for Chinese values with original fallback. Never infer a unique original from a translation. You can skip the options request when you know the values.
 
-Ranks and `points` belong to that date and period. A score of `0` is real and `null` means unknown. Titles and tags can change later. Missing titles fall back to the gallery ID. Omit null gallery links. Use `sources.en` or `sources.zh` for a shareable archive page. These links use `date` and `period_type` without filters or pagination.
+Omit both rank bounds to search the entire board. Pass `gallery_type` and `tag` at most once each. Trim values, keep prefixes and match case exactly. Both groups must match when supplied. Types match any selected type. With `tag_mode=or` (default), any selected tag suffices. The current page rule for `and` requires a nonempty gallery tag list with every gallery tag in the selection. A missing field cannot match its filter. For the ten highest-ranked Manga entries, use `gallery_type=Manga&limit=10`.
+
+Percent-encode each array element separately as UTF-8, then join the encoded elements with literal commas. An internal comma is `%2C`. A literal plus is `%2B`, an ampersand is `%26`, and a literal `%2C` is `%252C`. For example, `locale=zh&tag=p%3AWake%20Up%2C%20Girls%21,l%3A%E4%B8%AD%E6%96%87` selects two tags, `p:Wake Up, Girls!` and `l:中文`. Do not encode the joined list again.
+
+Read `items` in ascending original rank order. `view=compact` (default) returns rank, gallery ID, title, points and gallery URL. `view=full` returns 18 fields, including both complete tag arrays, type, publication time, uploader, page count, rating, related links and preview dimensions. The view does not change the matches. Gallery IDs identify results.
+
+On either endpoint start with `page=1` and `limit=20` by default. `page_size` is the requested limit and `page_count` is zero for no matches. Follow the absolute `next` URL until it is null. It preserves the board and filters and advances the page number. Later backfills and metadata updates can change subsequent results.
+
+`archived_count` counts the whole board, `range_count` counts archived entries within the rank bounds and `matched_count` counts all matches before pagination. A valid empty board returns HTTP 200 with zero counts and an empty list. A page past the end also returns 200 with an empty list. Numeric parameters must be positive safe integers written with decimal digits. Unknown, repeated, blank or malformed parameters and empty array elements return 400. Query failures return 500.
+
+Ranks and `points` belong to that date and period. Gallery metadata may be newer. Zero points and zero stars are real values. Null means unknown. Preserve date-only publication times. Missing titles fall back to the gallery ID. Omit null links. Use `sources.en` or `sources.zh` for a shareable archive page. These links use `date` and `period_type` without filters or pagination.
 
 ## API reference
 
@@ -27,6 +37,7 @@ Ranks and `points` belong to that date and period. A score of `0` is real and `n
 
 ## Latest daily toplist (yesterday UTC)
 
+- [Latest daily filter options in JSON](https://ehentai-toplist-archive.com/api/v1/toplist/options)
 - [Latest daily toplist in English](https://ehentai-toplist-archive.com/en)
 - [最新日榜（中文）](https://ehentai-toplist-archive.com/zh)
 
@@ -36,6 +47,8 @@ These examples use the daily toplist archived on 2026-12-24. To look up another 
 
 - [Ranks 21 through 30 in JSON](https://ehentai-toplist-archive.com/api/v1/toplist?list_date=2026-12-24&period_type=day&rank_from=21&rank_to=30)
 - [First page in JSON](https://ehentai-toplist-archive.com/api/v1/toplist?list_date=2026-12-24&period_type=day)
+- [Find tags containing a comma](https://ehentai-toplist-archive.com/api/v1/toplist/options?list_date=2026-12-24&period_type=day&locale=zh&tag_search=%2C)
+- [Filter by two types and two tags with full details](https://ehentai-toplist-archive.com/api/v1/toplist?list_date=2026-12-24&period_type=day&locale=zh&gallery_type=Manga,Doujinshi&tag=p%3AWake%20Up%2C%20Girls%21,l%3A%E4%B8%AD%E6%96%87&tag_mode=or&view=full&limit=1)
 - [English archive page](https://ehentai-toplist-archive.com/en?date=2026-12-24&period_type=day)
 - [中文日榜](https://ehentai-toplist-archive.com/zh?date=2026-12-24&period_type=day)
 

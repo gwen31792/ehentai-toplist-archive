@@ -7,7 +7,7 @@ import { useTranslations } from 'next-intl'
 
 import { ClickableHoverCard } from '@/components/clickable-hover-card'
 import { COVER_SIZES, ImageWithSkeleton } from '@/components/image-with-skeleton'
-import { validPreviewUrl, validTorrentsUrl } from '@/lib/gallery-url'
+import { getUploader, validPreviewUrl, validTorrentsUrl } from '@/lib/gallery-url'
 import { cn } from '@/lib/utils'
 
 import type { QueryResponseItem } from '@/lib/types'
@@ -131,19 +131,12 @@ export function GalleryPages({ count }: { count: number | null }) {
 }
 
 export function GalleryUploader({ uploader }: { uploader: string | null }) {
-  const name = uploader?.trim()
-  if (!name || name === '(Disowned)') return '—'
-  // 单独的点路径会被浏览器折叠，不能指向用户页。
-  if (name === '.' || name === '..') return name
+  const { name, href } = getUploader(uploader)
+  if (!name) return '—'
+  if (!href) return name
 
   return (
-    <Link
-      href={`https://e-hentai.org/uploader/${encodeURIComponent(name)}`}
-      target="_blank"
-      rel="noopener noreferrer"
-      title={name}
-      className="hover:underline"
-    >
+    <Link href={href} target="_blank" rel="noopener noreferrer" title={name} className="hover:underline">
       {name}
     </Link>
   )

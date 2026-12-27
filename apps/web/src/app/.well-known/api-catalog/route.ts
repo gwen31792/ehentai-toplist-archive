@@ -1,4 +1,4 @@
-import { CATALOG_LINK, LLMS_PATH, OPENAPI_PATH, SITE_ORIGIN, TOPLIST_API_PATH } from '@/lib/site'
+import { CATALOG_LINK, LLMS_PATH, OPENAPI_PATH, SITE_ORIGIN, TOPLIST_API_PATHS } from '@/lib/site'
 
 const headers = {
   'Content-Type': 'application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"',
@@ -8,13 +8,11 @@ const headers = {
 export function GET() {
   return Response.json(
     {
-      linkset: [
-        {
-          'anchor': SITE_ORIGIN + TOPLIST_API_PATH,
-          'service-desc': [{ href: SITE_ORIGIN + OPENAPI_PATH, type: 'application/json' }],
-          'service-doc': [{ href: SITE_ORIGIN + LLMS_PATH, type: 'text/plain' }],
-        },
-      ],
+      linkset: TOPLIST_API_PATHS.map(path => ({
+        'anchor': SITE_ORIGIN + path,
+        'service-desc': [{ href: SITE_ORIGIN + OPENAPI_PATH, type: 'application/json' }],
+        'service-doc': [{ href: SITE_ORIGIN + LLMS_PATH, type: 'text/plain' }],
+      })),
     },
     { headers },
   )

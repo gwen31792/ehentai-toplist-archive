@@ -34,7 +34,7 @@ interface GalleryLayoutsProps {
   highlightedTags: Set<string> | null
 }
 
-type GalleryRow = GalleryProps & { tags: string; highlightedTags: Set<string> | null; categoryFilter: CategoryFilter }
+type GalleryRow = GalleryProps & { tags: string[]; highlightedTags: Set<string> | null; categoryFilter: CategoryFilter }
 
 const narrowList = '(width < 48rem)'
 const touchOnly = '(pointer: coarse) and (any-hover: none)'
@@ -263,7 +263,7 @@ export function GalleryLayouts({
     id: row.id,
     item: row.original,
     href: getGalleryHref(row.original, useExhentaiGalleryLinks),
-    tags: row.getValue<string>('tags'),
+    tags: row.getValue<string[]>('tags'),
     highlightedTags,
     categoryFilter,
   }))

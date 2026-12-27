@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 
 import React from 'react'
@@ -14,8 +13,11 @@ import { NextIntlClientProvider } from 'next-intl'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 import { migrateToplist } from '../../../packages/db/sql/migrate-toplist.mjs'
-import { GET } from '../src/app/api/v1/toplist/route.ts'
+import { GET as getOptions } from '../src/app/api/v1/toplist/options/route.ts'
+import { GET as getToplist } from '../src/app/api/v1/toplist/route.ts'
 import { TableStoreProvider } from '../src/components/table-store-provider.tsx'
+import { localizedTags, parseTag, searchTags, translatedTags } from '../src/lib/gallery-tags.ts'
+import { SITE_ORIGIN, TOPLIST_API_PATH, TOPLIST_OPTIONS_PATH } from '../src/lib/site.ts'
 import { createTableStore } from '../src/lib/stores/table-store.ts'
 import { buildColumnFilters, filterTags, filterType } from '../src/lib/table-filters.ts'
 import { getListPageParam, getPageItems, parsePageInput, writePage } from '../src/lib/table-pagination.ts'
@@ -27,23 +29,16 @@ import {
   TABLE_LAYOUTS,
 } from '../src/lib/table-preferences.ts'
 import { queryToplistItems } from '../src/lib/toplist-data.ts'
+import { compactItem, fullItem } from '../src/lib/toplist-item.ts'
+
+import { exampleBoard, setupToplistDb } from './toplist-fixture.mjs'
 
 const date = '2026-06-15'
 const messages = JSON.parse(readFileSync(new URL('../messages/en.json', import.meta.url), 'utf8'))
 const zhMessages = JSON.parse(readFileSync(new URL('../messages/zh.json', import.meta.url), 'utf8'))
 
-// 在实际查询执行前记录同一 SQL 和参数的查询计划，避免手写简化 SQL 掩盖额外的排序。
 function setup(t) {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(date + 'T12:00:00Z') })
-  const db = new DatabaseSync(':memory:')
-  t.after(() => db.close())
-  db.exec(`CREATE TABLE toplist_items_2026(gallery_id INTEGER, rank INTEGER, list_date TEXT, period_type TEXT, points INTEGER,
-    PRIMARY KEY(gallery_id,rank,list_date,period_type));
-    CREATE INDEX list_date_idx_2026 ON toplist_items_2026(list_date);
-    CREATE TABLE galleries (gallery_id INTEGER PRIMARY KEY, gallery_name TEXT, gallery_type TEXT, tags TEXT, tags_zh TEXT,
-      published_time TEXT, uploader TEXT, gallery_length INTEGER, rating REAL,
-      torrents_url TEXT, preview_url TEXT, gallery_url TEXT, updated_at TEXT);
-    ${readFileSync(new URL('../../../packages/db/sql/create-gallery-preview-assets-table.sql', import.meta.url), 'utf8')}`)
+  const { db, plans } = setupToplistDb(t, date)
   const insert = db.prepare('INSERT INTO toplist_items_2026 VALUES(?,?,?,?,?)')
   const gallery = db.prepare(
     'INSERT INTO galleries(gallery_id,gallery_name,gallery_type,tags,preview_url,gallery_url) VALUES(?,?,?,?,?,?)',
@@ -61,37 +56,6 @@ function setup(t) {
         `https://e-hentai.org/g/${rank}/abcd/`,
       )
   }
-  const plans = []
-  const context = Symbol.for('__cloudflare-context__')
-  const previous = globalThis[context]
-  globalThis[context] = {
-    env: {
-      DB: {
-        prepare(sql) {
-          return {
-            bind: (...params) => ({
-              raw: () => {
-                plans.push(
-                  db
-                    .prepare('EXPLAIN QUERY PLAN ' + sql)
-                    .all(...params)
-                    .map(r => r.detail),
-                )
-                return db
-                  .prepare(sql)
-                  .all(...params)
-                  .map(Object.values)
-              },
-            }),
-          }
-        },
-      },
-    },
-  }
-  t.after(() => {
-    if (previous === undefined) delete globalThis[context]
-    else globalThis[context] = previous
-  })
   return { db, plans }
 }
 
@@ -101,7 +65,7 @@ test('页面与 API 四榜各 1,000 行，联合索引按榜单顺序读取，�
     'UPDATE galleries SET rating = 4.51 WHERE gallery_id = 1; UPDATE galleries SET rating = 0 WHERE gallery_id = 2',
   )
   const request = period =>
-    GET(new Request(`https://example.org/api/v1/toplist?list_date=${date}&period_type=${period}&limit=1000`))
+    getToplist(new Request(`https://example.org/api/v1/toplist?list_date=${date}&period_type=${period}&limit=1000`))
   // 即使当天四榜已经写满，也要等到下一次 UTC 零点才能公开查询。
   for (const period of TOPLIST_PERIOD_TYPES) assert.equal((await request(period)).status, 400)
   assert.equal(plans.length, 0)
@@ -185,8 +149,11 @@ test('画廊表有无旧积分列都不影响网页和 API 的跨榜积分、零
       const items = await queryToplistItems(listDate, period)
       assert.equal(items.at(-1).gallery_id, 1000)
       assert.equal(items.at(-1).points, expected)
-      const response = await GET(
-        new Request(`https://example.org/api/v1/toplist?list_date=${listDate}&period_type=${period}&gallery_id=1000`),
+      const rank = items.at(-1).rank
+      const response = await getToplist(
+        new Request(
+          `https://example.org/api/v1/toplist?list_date=${listDate}&period_type=${period}&rank_from=${rank}&rank_to=${rank}`,
+        ),
       )
       assert.equal(response.status, 200)
       const result = await response.json()
@@ -207,13 +174,14 @@ test('默认按实际条数分页，明确名次时不补位，整段缺页与�
     UPDATE galleries SET gallery_url='https://e-hentai.org/g/999/abcd/' WHERE gallery_id=200;
   `)
   const base = `https://example.org/api/v1/toplist?list_date=${date}&period_type=day`
-  const read = async suffix => (await GET(new Request(base + suffix))).json()
+  const read = async suffix => (await getToplist(new Request(base + suffix))).json()
   const first = await read('')
   assert.equal(first.items.length, 20)
   assert.equal(first.items.at(-1).rank, 21)
   assert.equal(first.rank_from, null)
   assert.equal(first.rank_to, null)
-  assert.equal(new URL(first.next).searchParams.get('after_rank'), '21')
+  assert.equal(new URL(first.next).searchParams.get('page'), '2')
+  assert.equal(first.page_count, 48)
   const top = await read('&rank_from=1&rank_to=20')
   assert.equal(top.items.length, 19)
   assert.equal(top.next, null)
@@ -234,7 +202,7 @@ test('默认按实际条数分页，明确名次时不补位，整段缺页与�
   assert.equal(plans.length, 4)
 })
 
-test('名次、多个 ID、类型和原文标签组合后翻页，跨过整段缺页也不丢失原始条件', async t => {
+test('名次、类型和原文标签组合后翻页，跨过整段缺页也不丢失原始条件', async t => {
   const { db, plans } = setup(t)
   t.mock.timers.tick(86400000)
   db.exec(`
@@ -247,19 +215,17 @@ test('名次、多个 ID、类型和原文标签组合后翻页，跨过整段�
     list_date: date,
     period_type: 'day',
     rank_from: '398',
-    rank_to: '454',
+    rank_to: '453',
     gallery_type: ' Manga ',
     tag: ' l:chinese ',
     limit: '1',
   })
-  const ids = ['455', '453', '398', '398', '399', '400', '451', '452', '397']
-  for (const id of ids) params.append('gallery_id', id)
   let url = 'https://example.org/api/v1/toplist?' + params
   const ranks = []
   while (url) {
-    const result = await (await GET(new Request(url))).json()
+    const result = await (await getToplist(new Request(url))).json()
     assert.equal(result.archived_count, 950)
-    assert.equal(result.range_count, 7)
+    assert.equal(result.range_count, 6)
     assert.equal(result.matched_count, 4)
     assert.equal(result.items.length, 1)
     ranks.push(result.items[0].rank)
@@ -269,7 +235,9 @@ test('名次、多个 ID、类型和原文标签组合后翻页，跨过整段�
       const next = new URL(url)
       assert.equal(next.origin, 'https://ehentai-toplist-archive.com')
       assert.equal(next.pathname, '/api/v1/toplist')
-      params.set('after_rank', String(ranks.at(-1)))
+      params.set('page', String(ranks.length + 1))
+      params.set('gallery_type', 'Manga')
+      params.set('tag', 'l:chinese')
       assert.deepEqual([...next.searchParams], [...params])
     }
   }
@@ -279,16 +247,282 @@ test('名次、多个 ID、类型和原文标签组合后翻页，跨过整段�
     ['tag', 'l:中文'],
     ['tag', 'l:Chinese'],
     ['gallery_type', 'manga'],
-    ['after_rank', '453'],
+    ['page', '5'],
   ]) {
     const query = new URLSearchParams(params)
-    query.delete('after_rank')
+    query.delete('page')
     query.set(name, value)
-    const result = await (await GET(new Request('https://example.org/api/v1/toplist?' + query))).json()
+    const result = await (await getToplist(new Request('https://example.org/api/v1/toplist?' + query))).json()
     assert.deepEqual(result.items, [])
-    assert.equal(result.matched_count, name === 'after_rank' ? 4 : 0)
+    assert.equal(result.matched_count, name === 'page' ? 4 : 0)
     assert.equal(result.next, null)
   }
+})
+
+test('译文按原文顺序核对前缀，独立保留三种逗号，不把前缀冲突当作可靠边界', () => {
+  const originals = ['l:chinese', 'p:wake up girls', 'a:artist']
+  for (const label of ['Wake Up, Girls!', '名字,别名', '名字，别名']) {
+    const value = 'p:' + label
+    const tags = translatedTags(originals, 'l:中文, ' + value + ', a:artist')
+    assert.deepEqual(tags, ['l:中文', value, 'a:artist'])
+    assert.deepEqual(parseTag(value), { namespace: 'parody', label })
+    assert.deepEqual(searchTags(tags, label.toLowerCase()), [value])
+  }
+  assert.equal(translatedTags(originals, 'l:中文, p:甲, p:乙, a:画师'), null)
+  assert.equal(translatedTags(originals, 'l:中文, a:画师, p:作品'), null)
+})
+
+test('完整标签数组直接投影到 18 个公开字段，原始整榜查询只带当前且同步成功的图片尺寸', async t => {
+  const { db } = setupToplistDb(t)
+  db.exec(exampleBoard)
+  const read = async () => (await queryToplistItems('2026-12-24', 'day'))[0]
+  const row = await read()
+  assert.equal(row.tags_zh, 'l:中文, p:Wake Up, Girls!')
+  const tags = ['l:chinese', 'p:wake up girls']
+  const zh = ['l:中文', 'p:Wake Up, Girls!']
+  assert.deepEqual(translatedTags(tags, row.tags_zh), zh)
+  const item = fullItem({ ...row, private_column: 'ignored' }, tags, zh)
+  assert.equal(Object.keys(item).length, 18)
+  assert.equal(Object.keys(compactItem(row)).length, 5)
+  assert.deepEqual(item.tags, tags)
+  assert.deepEqual(item.tags_zh, zh)
+  assert.deepEqual([item.preview_width, item.preview_height], [250, 340])
+  db.exec("UPDATE gallery_preview_assets SET sync_status='failed'")
+  assert.equal((await read()).preview_width, null)
+  db.exec("UPDATE gallery_preview_assets SET sync_status='synced', source_url='https://ehgt.org/old.webp'")
+  assert.equal((await read()).preview_height, null)
+})
+
+const board = '?list_date=2026-12-24&period_type=day'
+const zhBoard = board + '&locale=zh'
+const commaTag = 'p%3AWake%20Up%2C%20Girls%21'
+const twoTags = commaTag + ',l%3A%E4%B8%AD%E6%96%87'
+const combined = zhBoard + '&gallery_type=Manga,Doujinshi&tag=' + twoTags + '&tag_mode=or&view=full&limit=1'
+
+async function readApi(query, options = false) {
+  const path = options ? TOPLIST_OPTIONS_PATH : TOPLIST_API_PATH
+  const request = new Request(new URL(query, 'https://example.org' + path))
+  const response = await (options ? getOptions : getToplist)(request)
+  assert.equal(response.status, 200, request.url)
+  return response.json()
+}
+
+test('从完整中文候选到双数组组合查询，逐页按原名次读完，切换视图不改变结果', async t => {
+  const { db } = setupToplistDb(t)
+  db.exec(exampleBoard)
+  const candidates = await readApi(zhBoard + '&tag_search=Wake%20Up%2C', true)
+  const value = 'p:Wake Up, Girls!'
+  assert.deepEqual(candidates.tags, [{ value, namespace: 'parody', label: 'Wake Up, Girls!' }])
+  assert.deepEqual(candidates.gallery_types, ['Doujinshi', 'Manga'])
+  assert.deepEqual(
+    [candidates.archived_count, candidates.type_count, candidates.tag_count, candidates.matched_tag_count],
+    [4, 2, 3, 1],
+  )
+  assert.equal(candidates.next, null)
+  const tag = encodeURIComponent(candidates.tags[0].value)
+  assert.deepEqual(
+    (await readApi(zhBoard + '&tag=' + tag)).items.map(item => item.rank),
+    [21, 23],
+  )
+  for (const fragment of ['p%3AWake%20Up', 'Girls%21']) {
+    const result = await readApi(zhBoard + '&tag=' + fragment)
+    assert.deepEqual([result.matched_count, result.page_count, result.items, result.next], [0, 0, [], null])
+  }
+
+  for (const view of ['full', 'compact']) {
+    const query = combined.replace('view=full', 'view=' + view)
+    let next = query
+    for (const [i, [rank, id]] of [
+      [21, 101],
+      [23, 103],
+      [28, 108],
+    ].entries()) {
+      const result = await readApi(next)
+      assert.deepEqual([result.archived_count, result.range_count, result.matched_count], [4, 4, 3])
+      assert.deepEqual([result.page, result.page_size, result.page_count], [i + 1, 1, 3])
+      assert.deepEqual(
+        result.items.map(item => [item.rank, item.gallery_id]),
+        [[rank, id]],
+      )
+      const item = result.items[0]
+      assert.equal(Object.keys(item).length, view === 'full' ? 18 : 5)
+      if (view === 'full' && i < 2) assert.equal(item.tags_zh[1], value)
+      next = result.next
+      assert.equal(next, i === 2 ? null : SITE_ORIGIN + TOPLIST_API_PATH + query + '&page=' + (i + 2))
+    }
+  }
+
+  const all = await readApi(board)
+  assert.deepEqual(
+    all.items.map(row => row.rank),
+    [21, 23, 28, 35],
+  )
+  assert.deepEqual(
+    all.items.map(row => row.points),
+    [0, null, 7, null],
+  )
+  assert.equal(all.items[3].gallery_name, 'ID 115')
+  const range = await readApi(board + '&rank_from=21&rank_to=23')
+  assert.deepEqual(
+    range.items.map(item => item.rank),
+    [21, 23],
+  )
+  assert.equal((await readApi(board + '&rank_from=22&rank_to=22')).range_count, 0)
+  const pastEnd = await readApi(combined + '&page=4')
+  assert.deepEqual(
+    [pastEnd.matched_count, pastEnd.page_count, pastEnd.page, pastEnd.items, pastEnd.next],
+    [3, 3, 4, [], null],
+  )
+})
+
+test('同一份中文整榜在页面和 API 使用完整标签，保留现有 OR 和 AND 行为', async t => {
+  const { db } = setupToplistDb(t)
+  db.exec(exampleBoard)
+  const data = await queryToplistItems('2026-12-24', 'day')
+  const selected = new Set(['p:Wake Up, Girls!', 'l:中文'])
+  for (const [mode, expected] of [
+    ['or', [101, 103, 108]],
+    ['and', [101, 108]],
+  ]) {
+    const filters = buildColumnFilters(selected, null, mode)
+    const rows = model(data, 20, filters, 'zh').getFilteredRowModel().rows
+    assert.deepEqual(
+      rows.map(row => row.original.gallery_id),
+      expected,
+    )
+    const result = await readApi(zhBoard + '&tag=' + twoTags + '&tag_mode=' + mode)
+    assert.deepEqual(
+      result.items.map(row => row.gallery_id),
+      expected,
+    )
+  }
+  const render = await createTableRenderer(t)
+  for (const layout of ['Compact', 'Extended']) {
+    const html = render(data, 20, 'zh', { layout })
+    assert.equal(html.match(/title="parody:Wake Up, Girls!"/g)?.length, 2)
+    assert.doesNotMatch(html, /title="other:Girls!"|title="parody:Wake Up"/)
+  }
+})
+
+test('前缀冲突的历史译文整行回退原文，候选、筛选、详情和页面都不使用疑似残片', async t => {
+  const { db } = setupToplistDb(t)
+  db.exec(exampleBoard)
+  db.exec("UPDATE galleries SET tags='p:first, p:second', tags_zh='p:甲, p:乙, p:丙' WHERE gallery_id=101")
+  const expected = ['p:first', 'p:second']
+  const data = await queryToplistItems('2026-12-24', 'day')
+  assert.deepEqual(localizedTags(data[0], 'zh'), expected)
+  const options = await readApi(zhBoard + '&tag_search=p%3A', true)
+  assert.deepEqual(
+    options.tags.map(tag => tag.value),
+    ['p:Wake Up, Girls!', ...expected],
+  )
+  const result = await readApi(zhBoard + '&tag=p%3Afirst&view=full')
+  assert.equal(result.items.length, 1)
+  assert.deepEqual(result.items[0].tags_zh, expected)
+  assert.equal((await readApi(zhBoard + '&tag=p%3A%E4%B9%99')).matched_count, 0)
+})
+
+test('候选搜索只过滤标签，每页都返回完整类型，末页、无匹配和空榜使用不同计数', async t => {
+  const { db } = setupToplistDb(t)
+  db.exec(exampleBoard)
+  const first = await readApi(zhBoard + '&tag_search=L%3A&limit=1', true)
+  const second = await readApi(first.next, true)
+  assert.deepEqual(
+    [first, second].map(page => page.tags[0].value),
+    ['l:中文', 'l:日语'],
+  )
+  for (const page of [first, second]) {
+    assert.deepEqual([page.tag_count, page.matched_tag_count, page.page_count], [3, 2, 2])
+    assert.deepEqual(page.gallery_types, ['Doujinshi', 'Manga'])
+  }
+  assert.equal(second.next, null)
+  const none = await readApi(zhBoard + '&tag_search=absent', true)
+  assert.deepEqual(
+    [none.archived_count, none.type_count, none.matched_tag_count, none.page_count, none.tags, none.next],
+    [4, 2, 0, 0, [], null],
+  )
+  const pastEnd = await readApi(zhBoard + '&page=2', true)
+  assert.deepEqual(
+    [pastEnd.tag_count, pastEnd.matched_tag_count, pastEnd.page_count, pastEnd.tags, pastEnd.next],
+    [3, 3, 1, [], null],
+  )
+  const empty = await readApi('', true)
+  assert.deepEqual(
+    [empty.list_date, empty.archive.latest_date, empty.period_type, empty.locale],
+    ['2026-12-26', '2026-12-26', 'day', 'en'],
+  )
+  assert.deepEqual(
+    [
+      empty.archived_count,
+      empty.type_count,
+      empty.tag_count,
+      empty.page_count,
+      empty.gallery_types,
+      empty.tags,
+      empty.next,
+    ],
+    [0, 0, 0, 0, [], [], null],
+  )
+})
+
+test('D1 译名中的中英文逗号、加号、&、字面 %2C 和缺译回退均能从候选精确查询', async t => {
+  const { db } = setupToplistDb(t)
+  db.exec(exampleBoard)
+  const originals = ['p:first', 'p:second', 'x:same', 'f:same', 'a:fallback']
+  const translated = ['p:甲,乙', 'p:丙，丁', 'x:A+B & %2C', 'f:A+B & %2C', 'a:fallback']
+  db.prepare('UPDATE galleries SET tags=?, tags_zh=?, gallery_type=? WHERE gallery_id IN (101,103)').run(
+    originals.join(', '),
+    translated.join(', '),
+    'Art,CG',
+  )
+  db.exec('UPDATE galleries SET tags_zh = NULL WHERE gallery_id=108')
+  const result = await readApi(zhBoard, true)
+  assert.deepEqual(
+    result.tags.map(item => item.value),
+    [...translated, 'l:chinese'].sort(),
+  )
+  assert.deepEqual(result.gallery_types, ['Art,CG', 'Manga'])
+  for (const value of translated) {
+    const suffix = '&gallery_type=Art%2CCG,Manga&tag=' + encodeURIComponent(value) + '&view=full&limit=1'
+    const first = await readApi(zhBoard + suffix)
+    assert.equal(first.next, SITE_ORIGIN + TOPLIST_API_PATH + zhBoard + suffix + '&page=2')
+    const second = await readApi(first.next)
+    assert.deepEqual([first.items[0].rank, second.items[0].rank], [21, 23])
+    assert.deepEqual(second.items[0].tags, originals)
+    assert.deepEqual(second.items[0].tags_zh, translated)
+    assert.equal(second.next, null)
+  }
+  assert.equal((await readApi(zhBoard + '&tag=l%3Achinese')).items[0].rank, 28)
+  assert.equal((await readApi(board + '&tag=p%3Afirst')).matched_count, 2)
+  assert.equal((await readApi(zhBoard + '&tag=p%3Afirst')).matched_count, 0)
+})
+
+test('失效链接各自返回 null，缺详情保留原名次，上传者编码独立于画廊，保留日期精度和零评分', async t => {
+  const { db } = setupToplistDb(t)
+  db.exec(exampleBoard)
+  db.exec(`
+    UPDATE galleries SET gallery_url='https://e-hentai.org/g/999/bad/', uploader=' 名字 A+/#%? ',
+      published_time='2026-12-12', rating=0 WHERE gallery_id=101;
+    UPDATE galleries SET uploader='(Disowned)', rating=6, preview_url='https://invalid.example/a',
+      torrents_url='https://e-hentai.org/gallerytorrents.php?gid=101&t=abcd' WHERE gallery_id=103;
+    UPDATE galleries SET uploader='..',gallery_name='  ' WHERE gallery_id=108;
+  `)
+  const {
+    items: [a, b, c, missing],
+  } = await readApi(board + '&view=full')
+  assert.deepEqual([a.gallery_url, a.exhentai_url, a.rating, a.published_time], [null, null, 0, '2026-12-12'])
+  assert.equal(a.torrents_url, 'https://e-hentai.org/gallerytorrents.php?gid=101&t=abcd')
+  assert.equal(a.uploader_url, 'https://e-hentai.org/uploader/' + encodeURIComponent('名字 A+/#%?'))
+  assert.deepEqual([a.preview_url, a.preview_width, a.preview_height], ['https://ehgt.org/example.webp', 250, 340])
+  assert.deepEqual(
+    [b.rating, b.uploader, b.uploader_url, b.torrents_url, b.preview_url, b.preview_width],
+    Array(6).fill(null),
+  )
+  assert.equal(b.exhentai_url, 'https://exhentai.org/g/103/bb/')
+  assert.deepEqual([c.gallery_name, c.uploader, c.uploader_url], ['ID 108', '..', null])
+  assert.equal(Object.keys(missing).length, 18)
+  assert.deepEqual([missing.rank, missing.gallery_name, missing.tags, missing.tags_zh], [35, 'ID 115', [], []])
+  assert.deepEqual([missing.rating, missing.points, missing.preview_url, missing.gallery_type], Array(4).fill(null))
 })
 
 function rows(size) {
@@ -305,11 +539,11 @@ function rows(size) {
 }
 
 // 使用和 DataTable 相同的 TanStack 过滤和分页模型，覆盖四种页长与末页筛选。
-function model(data, pageSize, filters = []) {
+function model(data, pageSize, filters = [], locale = 'en') {
   const table = createTable({
     data,
     columns: [
-      { accessorKey: 'tags', filterFn: filterTags },
+      { id: 'tags', accessorFn: row => localizedTags(row, locale), filterFn: filterTags },
       { accessorKey: 'gallery_type', filterFn: filterType },
     ],
     getCoreRowModel: getCoreRowModel(),

@@ -12,6 +12,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { VirtualizedFilterList } from '@/components/virtualized-filter-list'
+import { searchTags } from '@/lib/gallery-tags'
 import { isTableLayout, TABLE_LAYOUTS, type TableLayout } from '@/lib/table-preferences'
 import {
   getSelectedCurrentItemCount,
@@ -156,14 +157,7 @@ export function TableHeaderControls<TData>({
     : t('tagFilter')
 
   // 搜索只缩小标签弹窗中的可见选项，不改变表格实际筛选条件。
-  const filteredTags = useMemo(() => {
-    const normalizedSearch = tagSearch.trim().toLowerCase()
-    if (!normalizedSearch) {
-      return extractedTags
-    }
-
-    return extractedTags.filter(tag => tag.toLowerCase().includes(normalizedSearch))
-  }, [extractedTags, tagSearch])
+  const filteredTags = useMemo(() => searchTags(extractedTags, tagSearch), [extractedTags, tagSearch])
   const orderedFilteredTags = useMemo(
     () => prioritizeSelectedTags(filteredTags, selectedTags),
     [filteredTags, selectedTags],

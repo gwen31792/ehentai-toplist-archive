@@ -24,8 +24,9 @@ import { TableHeaderControls } from '@/components/table-header-controls'
 import { TablePagination, TableQuickPagination } from '@/components/table-pagination'
 import { useTableStore } from '@/components/table-store-provider'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { getFilterOptions, localizedTags } from '@/lib/gallery-tags'
 import { getGalleryHref, validPreviewUrl, validTorrentsUrl } from '@/lib/gallery-url'
-import { buildColumnFilters, filterTags, filterType, splitTags } from '@/lib/table-filters'
+import { buildColumnFilters, filterTags, filterType } from '@/lib/table-filters'
 import { getListPageParam, type ListParams, parsePageInput, writePage } from '@/lib/table-pagination'
 import { areAllAndOnlyCurrentItemsSelected, getSelectedCurrentItems } from '@/lib/table-tag-selection'
 import { QueryResponseItem } from '@/lib/types'
@@ -98,14 +99,6 @@ const PreloadImage = ({ src, width, height }: { src: string; width: number | nul
 
 const columnHelper = createColumnHelper<QueryResponseItem>()
 
-function getLocalizedTags(item: QueryResponseItem, locale: string): string {
-  if (locale === 'zh') {
-    return item.tags_zh?.trim() || item.tags?.trim() || ''
-  }
-
-  return item.tags?.trim() || ''
-}
-
 // 只在用户更改筛选时回到第一页，避免恢复本地偏好时覆盖 URL 指定的页码。
 function resetPageOnChange<T>(change: (value: T) => void) {
   return (value: T) => {
@@ -145,32 +138,8 @@ export function DataTable({ data, listParams }: DataTableProps) {
     hasHydrated,
   } = useTableStore()
 
-  // 提取当前语言下的唯一标签；中文翻译缺失时回退英文 tags，避免筛选丢行。
-  const extractedTags = useMemo(() => {
-    const tagSet = new Set<string>()
-    data.forEach(item => {
-      const tags = getLocalizedTags(item, locale)
-      if (tags) {
-        tags.split(/\s*,\s*/).forEach(tag => {
-          if (tag.trim()) {
-            tagSet.add(tag.trim())
-          }
-        })
-      }
-    })
-    return Array.from(tagSet).sort()
-  }, [data, locale])
-
-  // 提取所有唯一类型
-  const extractedTypes = useMemo(() => {
-    const typeSet = new Set<string>()
-    data.forEach(item => {
-      if (item.gallery_type && item.gallery_type.trim()) {
-        typeSet.add(item.gallery_type.trim())
-      }
-    })
-    return Array.from(typeSet).sort()
-  }, [data])
+  // 与 API 共用整榜候选，防止把译名内部的逗号当成分隔符。
+  const { tags: extractedTags, types: extractedTypes } = useMemo(() => getFilterOptions(data, locale), [data, locale])
 
   // 标签选择只在同一语言内复用，类型选择与语言无关。
   useEffect(() => {
@@ -326,21 +295,19 @@ export function DataTable({ data, listParams }: DataTableProps) {
         size: 100,
         filterFn: filterType,
       }),
-      columnHelper.accessor(row => getLocalizedTags(row, locale), {
+      columnHelper.accessor(row => localizedTags(row, locale), {
         id: 'tags',
         header: () => t('headers.tags'),
         cell: info => {
           const tags = info.getValue()
           if (!highlightedTags) {
-            return <CellWrapper>{tags}</CellWrapper>
+            return <CellWrapper>{tags.join(', ')}</CellWrapper>
           }
-
-          const tagItems = splitTags(tags)
 
           // 部分标签 + 任一匹配时，用轻量文本高亮标出当前行真正命中的筛选标签。
           return (
             <CellWrapper>
-              {tagItems.map((tag, index) => {
+              {tags.map((tag, index) => {
                 const isSelected = highlightedTags.has(tag)
 
                 return (

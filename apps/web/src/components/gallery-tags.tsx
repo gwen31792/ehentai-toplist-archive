@@ -1,35 +1,11 @@
 import { useTranslations } from 'next-intl'
 
-import { splitTags } from '@/lib/table-filters'
+import { parseTag } from '@/lib/gallery-tags'
 import { prioritizeSelectedTags } from '@/lib/table-tag-selection'
 import { cn } from '@/lib/utils'
 
-// 归档中的翻译只替换标签值，前缀仍沿用 Crawler 的命名空间缩写。
-const namespaces = new Map([
-  ['l', 'language'],
-  ['p', 'parody'],
-  ['c', 'character'],
-  ['g', 'group'],
-  ['a', 'artist'],
-  ['cos', 'cosplayer'],
-  ['f', 'female'],
-  ['m', 'male'],
-  ['x', 'mixed'],
-  ['loc', 'location'],
-  ['o', 'other'],
-  ['r', 'reclass'],
-  ['t', 'temp'],
-])
-
-function parseTag(tag: string) {
-  const colon = tag.indexOf(':')
-  if (colon <= 0 || colon === tag.length - 1) return { namespace: 'other', label: tag }
-  const prefix = tag.slice(0, colon).trim()
-  return { namespace: namespaces.get(prefix) ?? prefix, label: tag.slice(colon + 1).trim() }
-}
-
 interface GalleryTagsProps {
-  tags: string
+  tags: string[]
   highlightedTags: Set<string> | null
 }
 
@@ -51,8 +27,7 @@ function Tag({ namespace, label, highlighted }: { namespace: string; label: stri
 
 // 用筛选器看到的完整标签匹配，先稳定地把命中项移到前面，再限制显示数量。
 export function CompactTags({ tags, highlightedTags }: GalleryTagsProps) {
-  const items = splitTags(tags)
-  const ordered = highlightedTags ? prioritizeSelectedTags(items, highlightedTags) : items
+  const ordered = highlightedTags ? prioritizeSelectedTags(tags, highlightedTags) : tags
   return (
     <div className={cn('flex h-4.5 flex-wrap gap-1 overflow-hidden', !highlightedTags && 'opacity-75')}>
       {ordered.slice(0, 12).map((tag, index) => (
@@ -66,7 +41,7 @@ export function CompactTags({ tags, highlightedTags }: GalleryTagsProps) {
 export function ExtendedTags({ tags, highlightedTags }: GalleryTagsProps) {
   const t = useTranslations('components.dataTable')
   const groups = new Map<string, { label: string; highlighted: boolean }[]>()
-  for (const tag of splitTags(tags)) {
+  for (const tag of tags) {
     const { namespace, label } = parseTag(tag)
     const group = groups.get(namespace) ?? []
     group.push({ label, highlighted: highlightedTags?.has(tag) ?? false })

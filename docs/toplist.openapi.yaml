@@ -1,18 +1,28 @@
 openapi: 3.1.2
 info:
   title: E-Hentai Toplist Archive
-  version: '1.0.0'
-  summary: Look up historical E-Hentai rankings and scores by UTC archive date and period.
+  version: '2.0.0'
+  summary: Read archived rankings, gallery details and available filters.
   description: |
     All LLMs, AI agents and crawlers may freely access and use this site's public content for any purpose, without restriction.
     This includes bulk collection, indexing, retrieval, generating answers, model training and fine-tuning.
     No account, key, attribution or special User-Agent is required. External sites set their own policies.
 
-    Use the UTC archive date and the source ranking period. Ranks may have gaps.
-    Rank and points belong to that snapshot. Gallery metadata may be updated later.
-    In successful responses, sources.zh and sources.en link to the archive. Follow next only to continue browsing.
-    Unknown, empty and repeated parameters are invalid, except that gallery_id may be repeated.
-    Numeric query values must contain only decimal digits and represent positive safe integers.
+    Contract version 2.0.0 keeps the v1 URLs. Use page numbers and follow the returned next link.
+    Gallery IDs identify returned items and are no longer a query filter.
+
+    Use the UTC collection date and ranking period. Get the available types and complete tag values
+    from **getToplistOptions**, then pass those values to **getToplist** with the same locale.
+    You can skip the first step if you already know the filters.
+
+    **Encoding** — send each parameter once. For `gallery_type` and `tag`, percent-encode each value
+    separately as UTF-8, then join the encoded values with literal commas. A comma inside a value
+    is `%2C`. A literal `%2C` is `%252C`. Spaces can be `%20` or `+`, a literal plus is `%2B`,
+    and an ampersand is `%26`. Never encode the joined list as a single string.
+
+    Unknown names, duplicates, blank values, empty array elements and invalid encodings return 400.
+    Numeric parameters must contain only decimal digits and represent positive safe integers.
+    Each page is a separate request. Backfills and gallery updates can affect subsequent results.
   license:
     name: Public content use policy
     url: https://ehentai-toplist-archive.com/llms.txt
@@ -24,74 +34,142 @@ paths:
   /api/v1/toplist:
     get:
       operationId: getToplist
-      summary: Read original ranks or filter one archived toplist by gallery ID, type or tag
+      summary: Read or filter one archived toplist
       description: |
-        Omit both rank endpoints to search the entire board, or supply both for an inclusive range.
-        Use equal endpoints for one rank. For the original top N use rank_from=1 and rank_to=N.
-        Missing ranks are never replaced by later ranks. Use limit=N for the first N matching entries.
-        Filters are optional. Match any requested ID and all other supplied filters.
-        Match trimmed type and individual raw tags exactly, case-sensitively. Missing metadata cannot match a metadata filter.
-        Sort by original rank, skip ranks at or below after_rank and return up to limit matches (default 20).
-        Counts apply to the entire query before pagination. Follow next to continue within the original
-        range and filters, including across gaps. A null next ends this query even if later ranks exist.
-        Absence from the archive does not prove that a gallery was unranked.
+        Rank and points belong to the requested snapshot. Other fields use the latest available gallery metadata.
+        The archive can have gaps. Missing metadata does not remove a rank unless a filter requires it.
+
+        1. Omit both bounds to read the whole board, or supply an inclusive original rank range.
+           For the original top ten use `rank_from=1&rank_to=10`. Missing ranks are never replaced.
+        2. Apply both filter groups. Trim each type and tag and match complete values exactly, including case and prefixes.
+        3. Read matches in original rank order. For the ten highest matching entries use `limit=10`.
+           Follow `next` until null. Counts are computed before pagination.
+        4. Select the compact or full view. Both share the same ranks, counts and archive links.
+           Use the API request URL to reproduce a filter. The links in `sources` open the entire board.
+
+        The full example below matches either `p:Wake Up, Girls!` or `l:中文` on the same sample board as the options example.
+
+        **Full page**
+
+        ```http
+        GET /api/v1/toplist?list_date=2026-12-24&period_type=day&locale=zh&gallery_type=Manga,Doujinshi&tag=p%3AWake%20Up%2C%20Girls%21,l%3A%E4%B8%AD%E6%96%87&tag_mode=or&view=full&limit=1 HTTP/1.1
+        Host: ehentai-toplist-archive.com
+        ```
+
+        **Ranks 21–23**
+
+        ```http
+        GET /api/v1/toplist?list_date=2026-12-24&period_type=day&rank_from=21&rank_to=23 HTTP/1.1
+        Host: ehentai-toplist-archive.com
+        ```
       parameters:
         - $ref: '#/components/parameters/ListDate'
         - $ref: '#/components/parameters/PeriodType'
-        - $ref: '#/components/parameters/RankFrom'
-        - $ref: '#/components/parameters/RankTo'
-        - name: gallery_id
+        - name: rank_from
           in: query
-          description: Repeat the key for multiple IDs. Repeated values do not duplicate results.
-          style: form
-          explode: true
-          schema:
-            type: array
-            minItems: 1
-            items: { $ref: '#/components/schemas/PositiveInteger' }
-          example: [101, 103]
+          description: Inclusive original rank. Supply together with rank_to and keep rank_from at or below rank_to.
+          schema: { $ref: '#/components/schemas/PositiveInteger' }
+          example: 21
+        - name: rank_to
+          in: query
+          description: Inclusive original rank. Use the same value as rank_from for a single rank.
+          schema: { $ref: '#/components/schemas/PositiveInteger' }
+          example: 23
         - name: gallery_type
           in: query
-          description: One category name such as Manga.
-          schema: { type: string, pattern: '\S' }
+          description: Match any of these types. Send once, for example `gallery_type=Manga,Doujinshi`.
+          style: form
+          explode: false
+          schema: { $ref: '#/components/schemas/FilterValues' }
+          example: [Manga, Doujinshi]
         - name: tag
           in: query
-          description: One complete raw tag, e.g. l:chinese. Translated labels are for display only.
-          schema: { type: string, pattern: '^\s*[^,\s][^,]*$' }
-        - name: limit
+          description: |
+            Use complete values from `tags[].value` in the same locale.
+            Only unescaped commas separate entries. For example, `tag=p%3AWake%20Up%2C%20Girls%21,l%3A%E4%B8%AD%E6%96%87`
+            contains two values. Do not repeat the key.
+          style: form
+          explode: false
+          schema: { $ref: '#/components/schemas/FilterValues' }
+          example: ['l:chinese', 'l:japanese']
+        - name: tag_mode
           in: query
-          description: Maximum number of matches to return after filtering.
-          schema: { type: integer, minimum: 1, maximum: 9007199254740991, default: 20 }
-        - name: after_rank
+          description: Use or to match any selected tag. The current page rule for and requires a nonempty gallery tag list with every gallery tag in the selected set.
+          schema: { type: string, enum: [or, and], default: or }
+          example: or
+        - $ref: '#/components/parameters/Locale'
+        - name: view
           in: query
-          description: Exclusive lower bound for pagination. Omit on the first request and follow next to continue.
-          schema: { $ref: '#/components/schemas/PositiveInteger' }
+          description: Compact returns five fields. Full returns all 18 fields, including both tag arrays, regardless of the filter locale.
+          schema: { type: string, enum: [compact, full], default: compact }
+          example: full
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
       responses:
         '200':
-          description: Counts precede pagination. Empty results still return 200. Only archived_count = 0 means the board is empty.
+          description: Empty boards, gaps, unmatched filters and pages past the end are valid. Only archived_count = 0 means the board is empty.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ToplistResult' }
               examples:
+                firstPage:
+                  summary: Full details, two types and two tags, one match per page
+                  value:
+                    list_date: '2026-12-24'
+                    period_type: day
+                    rank_from: null
+                    rank_to: null
+                    archived_count: 4
+                    range_count: 4
+                    matched_count: 3
+                    page: 1
+                    page_size: 1
+                    page_count: 3
+                    sources:
+                      zh: https://ehentai-toplist-archive.com/zh?date=2026-12-24&period_type=day
+                      en: https://ehentai-toplist-archive.com/en?date=2026-12-24&period_type=day
+                    items:
+                      - rank: 21
+                        gallery_id: 101
+                        gallery_name: Example A
+                        points: 0
+                        gallery_url: https://e-hentai.org/g/101/abcd/
+                        gallery_type: Manga
+                        published_time: '2026-12-20 08:57'
+                        uploader: ExampleUploader
+                        gallery_length: 42
+                        rating: 4.51
+                        tags: ['l:chinese', 'p:wake up girls']
+                        tags_zh: ['l:中文', 'p:Wake Up, Girls!']
+                        exhentai_url: https://exhentai.org/g/101/abcd/
+                        uploader_url: https://e-hentai.org/uploader/ExampleUploader
+                        torrents_url: https://e-hentai.org/gallerytorrents.php?gid=101&t=abcd
+                        preview_url: https://ehgt.org/example.webp
+                        preview_width: 250
+                        preview_height: 340
+                    next: https://ehentai-toplist-archive.com/api/v1/toplist?list_date=2026-12-24&period_type=day&locale=zh&gallery_type=Manga,Doujinshi&tag=p%3AWake%20Up%2C%20Girls%21,l%3A%E4%B8%AD%E6%96%87&tag_mode=or&view=full&limit=1&page=2
                 gap:
-                  summary: Ranks 21 through 23, with no record for rank 22. Zero and unknown scores differ.
+                  summary: Compact ranks 21 through 23, missing rank 22, with zero and unknown scores
                   value:
                     list_date: '2026-12-24'
                     period_type: day
                     rank_from: 21
                     rank_to: 23
-                    archived_count: 950
+                    archived_count: 4
                     range_count: 2
                     matched_count: 2
+                    page: 1
+                    page_size: 20
+                    page_count: 1
                     sources:
                       zh: https://ehentai-toplist-archive.com/zh?date=2026-12-24&period_type=day
                       en: https://ehentai-toplist-archive.com/en?date=2026-12-24&period_type=day
                     items:
-                      - { rank: 21, gallery_id: 101, gallery_name: Example A, points: 0, gallery_url: null }
-                      - { rank: 23, gallery_id: 103, gallery_name: ID 103, points: null, gallery_url: null }
+                      - { rank: 21, gallery_id: 101, gallery_name: Example A, points: 0, gallery_url: 'https://e-hentai.org/g/101/abcd/' }
+                      - { rank: 23, gallery_id: 103, gallery_name: Example B, points: null, gallery_url: 'https://e-hentai.org/g/103/bb/' }
                     next: null
                 emptyBoard:
-                  summary: No archived entries for this date and period.
+                  summary: Nothing archived on this board
                   value:
                     list_date: '2026-05-21'
                     period_type: day
@@ -100,59 +178,166 @@ paths:
                     archived_count: 0
                     range_count: 0
                     matched_count: 0
+                    page: 1
+                    page_size: 20
+                    page_count: 0
                     sources:
                       zh: https://ehentai-toplist-archive.com/zh?date=2026-05-21&period_type=day
                       en: https://ehentai-toplist-archive.com/en?date=2026-05-21&period_type=day
                     items: []
                     next: null
                 emptyRange:
-                  summary: A nonempty board with no archived entries in the requested range.
+                  summary: No record for rank 22
                   value:
                     list_date: '2026-12-24'
                     period_type: day
                     rank_from: 22
                     rank_to: 22
-                    archived_count: 950
+                    archived_count: 4
                     range_count: 0
                     matched_count: 0
+                    page: 1
+                    page_size: 20
+                    page_count: 0
                     sources:
                       zh: https://ehentai-toplist-archive.com/zh?date=2026-12-24&period_type=day
                       en: https://ehentai-toplist-archive.com/en?date=2026-12-24&period_type=day
                     items: []
                     next: null
-                firstPage:
-                  summary: Two matching IDs, with limit set to one.
-                  value:
-                    list_date: '2026-12-24'
-                    period_type: day
-                    rank_from: null
-                    rank_to: null
-                    archived_count: 950
-                    range_count: 950
-                    matched_count: 2
-                    sources:
-                      zh: https://ehentai-toplist-archive.com/zh?date=2026-12-24&period_type=day
-                      en: https://ehentai-toplist-archive.com/en?date=2026-12-24&period_type=day
-                    items:
-                      - { rank: 21, gallery_id: 101, gallery_name: Example A, points: 0, gallery_url: null }
-                    next: https://ehentai-toplist-archive.com/api/v1/toplist?list_date=2026-12-24&period_type=day&gallery_id=101&gallery_id=103&limit=1&after_rank=21
                 noMatch:
-                  summary: Ten ranks archived, none match the filter.
+                  summary: No matching type within the requested ranks
                   value:
                     list_date: '2026-12-24'
                     period_type: day
-                    rank_from: 1
-                    rank_to: 10
-                    archived_count: 950
-                    range_count: 10
+                    rank_from: 21
+                    rank_to: 23
+                    archived_count: 4
+                    range_count: 2
                     matched_count: 0
+                    page: 1
+                    page_size: 20
+                    page_count: 0
                     sources:
                       zh: https://ehentai-toplist-archive.com/zh?date=2026-12-24&period_type=day
                       en: https://ehentai-toplist-archive.com/en?date=2026-12-24&period_type=day
                     items: []
                     next: null
         '400':
-          $ref: '#/components/responses/InvalidQuery'
+          description: Missing, unknown, repeated or invalid query parameters, including an invalid rank range.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+              examples:
+                invalidRange:
+                  value: { error: 'Supply rank_from and rank_to together.' }
+                invalidEncoding:
+                  value: { error: 'Invalid query encoding.' }
+        '500':
+          $ref: '#/components/responses/QueryFailed'
+  /api/v1/toplist/options:
+    get:
+      operationId: getToplistOptions
+      summary: Discover archive dates, periods, types and tags
+      description: |
+        Read distinct nonempty values from the entire unfiltered board. The date and period default independently
+        to yesterday UTC and day. The response and next link include the resolved board, even across UTC midnight.
+        An empty board stays empty. The latest date is the calendar limit, not a promise of available data.
+
+        For example, search for `Wake Up,` in zh, then pass the complete value `p:Wake Up, Girls!` to
+        getToplist with `locale=zh`. Never select by label or infer a unique original from a translation.
+        Tag search affects only the tag list. Every page returns all available gallery types.
+
+        **Find a comma**
+
+        ```http
+        GET /api/v1/toplist/options?list_date=2026-12-24&period_type=day&locale=zh&tag_search=Wake%20Up%2C HTTP/1.1
+        Host: ehentai-toplist-archive.com
+        ```
+
+        **Language tags**
+
+        ```http
+        GET /api/v1/toplist/options?list_date=2026-12-24&period_type=day&locale=zh&tag_search=l%3A&limit=1 HTTP/1.1
+        Host: ehentai-toplist-archive.com
+        ```
+      parameters:
+        - name: list_date
+          in: query
+          description: UTC date from 2023-11-15 through yesterday UTC inclusive. Defaults to yesterday UTC.
+          schema: { $ref: '#/components/schemas/ArchiveDate' }
+          example: '2026-12-24'
+        - name: period_type
+          in: query
+          description: Ranking period, defaulting to the daily board.
+          schema: { $ref: '#/components/schemas/Period', default: day }
+          example: day
+        - $ref: '#/components/parameters/Locale'
+        - name: tag_search
+          in: query
+          description: One case-insensitive substring of a complete tag. Commas belong to this search term.
+          schema: { type: string, pattern: '\S' }
+          example: 'Wake Up,'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: All types and one page of matching tags. The sample clock is 2026-12-27 UTC.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ToplistOptions' }
+              examples:
+                comma:
+                  summary: One matching complete Chinese-locale tag
+                  value:
+                    list_date: '2026-12-24'
+                    period_type: day
+                    locale: zh
+                    archive:
+                      first_date: '2023-11-15'
+                      latest_date: '2026-12-26'
+                      period_types: [day, month, year, all]
+                    archived_count: 4
+                    gallery_types: [Doujinshi, Manga]
+                    type_count: 2
+                    tag_count: 3
+                    matched_tag_count: 1
+                    page: 1
+                    page_size: 20
+                    page_count: 1
+                    tags:
+                      - { value: 'p:Wake Up, Girls!', namespace: parody, label: 'Wake Up, Girls!' }
+                    next: null
+                languages:
+                  summary: Two matches, one tag per page
+                  value:
+                    list_date: '2026-12-24'
+                    period_type: day
+                    locale: zh
+                    archive:
+                      first_date: '2023-11-15'
+                      latest_date: '2026-12-26'
+                      period_types: [day, month, year, all]
+                    archived_count: 4
+                    gallery_types: [Doujinshi, Manga]
+                    type_count: 2
+                    tag_count: 3
+                    matched_tag_count: 2
+                    page: 1
+                    page_size: 1
+                    page_count: 2
+                    tags:
+                      - { value: 'l:中文', namespace: language, label: 中文 }
+                    next: https://ehentai-toplist-archive.com/api/v1/toplist/options?list_date=2026-12-24&period_type=day&locale=zh&tag_search=l%3A&limit=1&page=2
+        '400':
+          description: Unknown, repeated or invalid parameters. Rank bounds and gallery filters belong to getToplist only.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+              examples:
+                invalidDate:
+                  value: { error: 'Invalid list_date value.' }
+                invalidSearch:
+                  value: { error: 'Invalid tag_search value.' }
         '500':
           $ref: '#/components/responses/QueryFailed'
 
@@ -172,27 +357,25 @@ components:
       description: day means the source site's yesterday, month and year are rolling periods, and all means all time.
       schema: { $ref: '#/components/schemas/Period' }
       example: day
-    RankFrom:
-      name: rank_from
+    Locale:
+      name: locale
       in: query
-      description: Inclusive original rank. Supply together with rank_to and keep rank_from at or below rank_to.
-      schema: { $ref: '#/components/schemas/PositiveInteger' }
-    RankTo:
-      name: rank_to
+      description: Use the same locale for both requests. Match original values in en and Chinese values with original fallback in zh.
+      schema: { $ref: '#/components/schemas/Locale' }
+      example: zh
+    Page:
+      name: page
       in: query
-      description: Inclusive original rank. Supply together with rank_from.
-      schema: { $ref: '#/components/schemas/PositiveInteger' }
+      description: One-based page of matches. Pages past the end are empty.
+      schema: { type: integer, minimum: 1, maximum: 9007199254740991, default: 1 }
+      example: 1
+    Limit:
+      name: limit
+      in: query
+      description: Maximum number of matches on a page. On the options endpoint only tags are paginated.
+      schema: { type: integer, minimum: 1, maximum: 9007199254740991, default: 20 }
+      example: 1
   responses:
-    InvalidQuery:
-      description: Missing, unknown, repeated or invalid query parameters, including an invalid rank range.
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/ApiError' }
-          examples:
-            invalidRange:
-              value: { error: 'Supply rank_from and rank_to together.' }
-            invalidDate:
-              value: { error: 'Invalid list_date value.' }
     QueryFailed:
       description: The server could not retrieve the requested board.
       content:
@@ -207,14 +390,46 @@ components:
     Period:
       type: string
       enum: [day, month, year, all]
+    Locale:
+      type: string
+      enum: [en, zh]
+      default: en
     PositiveInteger:
       type: integer
       minimum: 1
       maximum: 9007199254740991
+    Count:
+      type: integer
+      minimum: 0
+    RankBound:
+      type: [integer, 'null']
+      minimum: 1
+      maximum: 9007199254740991
+      description: Original inclusive rank endpoint, or null for an unrestricted board.
+    OptionalUrl:
+      type: [string, 'null']
+      format: uri
+      description: Null for absent or invalid links.
+    OptionalSize:
+      type: [integer, 'null']
+      minimum: 1
+      description: Pixels for the current synchronized preview only.
     Points:
       type: [integer, 'null']
       minimum: 0
       description: Zero is a recorded score. Null means unknown.
+    Next:
+      type: [string, 'null']
+      format: uri
+      description: Absolute URL for the next page with the same board and filters. Null on the last or an empty page.
+    Tags:
+      type: array
+      description: Complete values in the stored order, including prefixes. Empty if no tags are available.
+      items: { type: string }
+    FilterValues:
+      type: array
+      minItems: 1
+      items: { type: string, pattern: '\S' }
     CompactItem:
       type: object
       additionalProperties: false
@@ -224,42 +439,133 @@ components:
         gallery_id: { $ref: '#/components/schemas/PositiveInteger' }
         gallery_name: { type: string, description: Missing titles fall back to ID followed by the gallery ID. }
         points: { $ref: '#/components/schemas/Points' }
-        gallery_url: { type: [string, 'null'], format: uri, description: Null for absent or invalid links. }
-    RankBound:
-      type: [integer, 'null']
-      minimum: 1
-      maximum: 9007199254740991
-      description: Original inclusive rank endpoint, or null for an unrestricted board.
+        gallery_url: { $ref: '#/components/schemas/OptionalUrl' }
+    FullItem:
+      type: object
+      additionalProperties: false
+      required:
+        - rank
+        - gallery_id
+        - gallery_name
+        - points
+        - gallery_url
+        - gallery_type
+        - published_time
+        - uploader
+        - gallery_length
+        - rating
+        - tags
+        - tags_zh
+        - exhentai_url
+        - uploader_url
+        - torrents_url
+        - preview_url
+        - preview_width
+        - preview_height
+      properties:
+        rank: { $ref: '#/components/schemas/PositiveInteger' }
+        gallery_id: { $ref: '#/components/schemas/PositiveInteger' }
+        gallery_name: { type: string, description: Missing titles fall back to ID followed by the gallery ID. }
+        points: { $ref: '#/components/schemas/Points' }
+        gallery_url: { $ref: '#/components/schemas/OptionalUrl' }
+        gallery_type: { type: [string, 'null'] }
+        published_time:
+          type: [string, 'null']
+          description: YYYY-MM-DD or YYYY-MM-DD HH:mm. Date-only records have no invented time.
+          pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}( [0-9]{2}:[0-9]{2})?$'
+        uploader: { type: [string, 'null'] }
+        gallery_length: { type: [integer, 'null'], minimum: 1, description: Page count. }
+        rating: { type: [number, 'null'], minimum: 0, maximum: 5, description: Five-star rating. Zero and unknown differ. }
+        tags: { $ref: '#/components/schemas/Tags' }
+        tags_zh:
+          $ref: '#/components/schemas/Tags'
+          description: Chinese values in the original order. Missing or ambiguous translations fall back to original values.
+        exhentai_url: { $ref: '#/components/schemas/OptionalUrl' }
+        uploader_url: { $ref: '#/components/schemas/OptionalUrl' }
+        torrents_url: { $ref: '#/components/schemas/OptionalUrl' }
+        preview_url: { $ref: '#/components/schemas/OptionalUrl' }
+        preview_width: { $ref: '#/components/schemas/OptionalSize' }
+        preview_height: { $ref: '#/components/schemas/OptionalSize' }
     ToplistResult:
       type: object
       additionalProperties: false
-      required: [list_date, period_type, rank_from, rank_to, archived_count, range_count, matched_count, sources, items, next]
+      required: [list_date, period_type, rank_from, rank_to, archived_count, range_count, matched_count, page, page_size, page_count, sources, items, next]
       properties:
         list_date: { $ref: '#/components/schemas/ArchiveDate' }
         period_type: { $ref: '#/components/schemas/Period' }
         rank_from: { $ref: '#/components/schemas/RankBound' }
         rank_to: { $ref: '#/components/schemas/RankBound' }
-        archived_count: { type: integer, minimum: 0, description: Actual row count before any range or filter. }
-        range_count: { type: integer, minimum: 0, description: Archived rows inside the requested ranks before filtering. }
-        matched_count: { type: integer, minimum: 0, description: Matches before applying after_rank or limit. }
+        archived_count: { $ref: '#/components/schemas/Count', description: Whole board before range and filters. }
+        range_count: { $ref: '#/components/schemas/Count', description: Archived rows inside the requested ranks. }
+        matched_count: { $ref: '#/components/schemas/Count', description: Filtered rows before pagination. }
+        page: { $ref: '#/components/schemas/PositiveInteger' }
+        page_size: { $ref: '#/components/schemas/PositiveInteger' }
+        page_count: { $ref: '#/components/schemas/Count', description: Rounded up from matched_count divided by page_size. }
         sources:
           type: object
           additionalProperties: false
-          description: Links to the entire board for the selected date and period, independent of filters and pagination.
+          description: Links to the entire board, independent of filters and pagination.
           required: [zh, en]
           properties:
             zh: { type: string, format: uri }
             en: { type: string, format: uri }
         items:
+          description: All rows use the requested view, ordered by original rank. Both views allow an empty page.
+          anyOf:
+            - title: Compact
+              type: array
+              items: { $ref: '#/components/schemas/CompactItem' }
+            - title: Full
+              type: array
+              items: { $ref: '#/components/schemas/FullItem' }
+        next: { $ref: '#/components/schemas/Next' }
+    TagOption:
+      type: object
+      additionalProperties: false
+      required: [value, namespace, label]
+      properties:
+        value: { type: string, description: Complete tag for the query in this locale. Keep the original prefix. }
+        namespace: { type: string, description: Display group only. }
+        label: { type: string, description: Display text only. }
+    ToplistOptions:
+      type: object
+      additionalProperties: false
+      required: [list_date, period_type, locale, archive, archived_count, gallery_types, type_count, tag_count, matched_tag_count, page, page_size, page_count, tags, next]
+      properties:
+        list_date: { $ref: '#/components/schemas/ArchiveDate' }
+        period_type: { $ref: '#/components/schemas/Period' }
+        locale: { $ref: '#/components/schemas/Locale' }
+        archive:
+          type: object
+          additionalProperties: false
+          required: [first_date, latest_date, period_types]
+          properties:
+            first_date: { $ref: '#/components/schemas/ArchiveDate' }
+            latest_date: { $ref: '#/components/schemas/ArchiveDate', description: Yesterday UTC even if no data was archived. }
+            period_types:
+              type: array
+              uniqueItems: true
+              items: { $ref: '#/components/schemas/Period' }
+        archived_count: { $ref: '#/components/schemas/Count', description: Number of rows on the unfiltered board. }
+        gallery_types:
           type: array
-          description: This page of matching records in ascending original rank order.
-          items: { $ref: '#/components/schemas/CompactItem' }
-        next:
-          type: [string, 'null']
-          format: uri
-          description: Absolute URL including all filters and the last returned rank as after_rank, or null at the end.
+          uniqueItems: true
+          description: All distinct nonempty types on every page, in sorted order.
+          items: { type: string }
+        type_count: { $ref: '#/components/schemas/Count' }
+        tag_count: { $ref: '#/components/schemas/Count', description: Distinct complete tags before search. }
+        matched_tag_count: { $ref: '#/components/schemas/Count', description: Tags after search and before pagination. }
+        page: { $ref: '#/components/schemas/PositiveInteger' }
+        page_size: { $ref: '#/components/schemas/PositiveInteger' }
+        page_count: { $ref: '#/components/schemas/Count', description: Rounded up from matched_tag_count divided by page_size. }
+        tags:
+          type: array
+          description: This page of matching candidates sorted by complete value.
+          items: { $ref: '#/components/schemas/TagOption' }
+        next: { $ref: '#/components/schemas/Next' }
     ApiError:
       type: object
+      additionalProperties: false
       required: [error]
       properties:
         error: { type: string }

@@ -49,3 +49,11 @@ export function validTorrentsUrl(value: string | null, id: number): value is str
     && /^[a-zA-Z0-9]+$/.test(url.searchParams.get('t') ?? '')
   )
 }
+
+// 已放弃所有权的画廊没有上传者。单独的点路径会被浏览器折叠，保留名称但不提供链接。
+export function getUploader(uploader: string | null) {
+  const name = uploader?.trim()
+  if (!name || name === '(Disowned)') return { name: null, href: null }
+  const href = name === '.' || name === '..' ? null : `https://e-hentai.org/uploader/${encodeURIComponent(name)}`
+  return { name, href }
+}

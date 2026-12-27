@@ -18,6 +18,7 @@ import { toplistDataHref, toplistSearch } from '../src/lib/toplist-links.ts'
 import proxy, { config } from '../src/proxy.ts'
 
 const origin = 'https://ehentai-toplist-archive.com'
+const apiPaths = ['/api/v1/toplist', '/api/v1/toplist/options']
 const signal = 'search=yes, ai-input=yes, ai-train=yes'
 const catalog = '</.well-known/api-catalog>; rel="api-catalog"'
 const discovery = [
@@ -30,8 +31,10 @@ test('robots 只声明一组开放规则，页面和 API 统一发送三个 yes'
   const body = resolveRobots(robots())
   assert.equal(body.trim(), `User-Agent: *\nAllow: /\nContent-Signal: ${signal}\n\nSitemap: ${origin}/sitemap.xml`)
   const headers = await nextConfig.headers()
-  const api = headers.find(rule => rule.source === '/api/v1/toplist')
-  assert.ok(api.headers.some(header => header.key === 'Link' && header.value === discovery.join(', ')))
+  for (const path of apiPaths) {
+    const api = headers.find(rule => rule.source === path)
+    assert.ok(api.headers.some(header => header.key === 'Link' && header.value === discovery.join(', ')))
+  }
   assert.ok(!headers.some(rule => rule.source === '/api/data'))
   const site = headers.find(rule => rule.source === '/:path*')
   assert.deepEqual(
@@ -40,7 +43,7 @@ test('robots 只声明一组开放规则，页面和 API 统一发送三个 yes'
   )
 })
 
-test('API 目录只列统一接口，GET 和无正文的 HEAD 都提供目录链接', async () => {
+test('API 目录列出主查询和选项，GET 和无正文的 HEAD 都提供目录链接', async () => {
   const get = await catalogGet()
   const head = await catalogHead()
   for (const response of [get, head]) {
@@ -53,13 +56,11 @@ test('API 目录只列统一接口，GET 和无正文的 HEAD 都提供目录链
   }
   assert.equal(head.body, null)
   assert.deepEqual(await get.json(), {
-    linkset: [
-      {
-        'anchor': origin + '/api/v1/toplist',
-        'service-desc': [{ href: origin + '/openapi.json', type: 'application/json' }],
-        'service-doc': [{ href: origin + '/llms.txt', type: 'text/plain' }],
-      },
-    ],
+    linkset: apiPaths.map(path => ({
+      'anchor': origin + path,
+      'service-desc': [{ href: origin + '/openapi.json', type: 'application/json' }],
+      'service-doc': [{ href: origin + '/llms.txt', type: 'text/plain' }],
+    })),
   })
 })
 
@@ -70,19 +71,25 @@ test('llms.txt 独立说明政策和查询方法，区分最新日榜和固定�
   const date = '2026-12-24'
   assert.match(intro, /^# E-Hentai Toplist Archive\n\n> /)
   assert.match(intro, /GET `\/api\/v1\/toplist` requires both `list_date` and `period_type`/)
+  assert.ok(intro.includes('GET `/api/v1/toplist/options`'))
+  for (const field of ['tags[].value', 'view=full', 'page_count', 'tag_search', '%252C', 'p:Wake Up, Girls!']) {
+    assert.ok(intro.includes(field), field)
+  }
+  assert.doesNotMatch(body, /after_rank|gallery_id=/)
   assert.match(intro, /model training and fine-tuning/)
   assert.doesNotMatch(body, /about#query/)
   assert.doesNotMatch(body, /\/api\/data|\/api\/toplist/)
   assert.deepEqual(links(reference), [origin + '/openapi.json', origin + '/.well-known/api-catalog'])
   assert.ok(!intro.includes(date))
-  assert.deepEqual(
-    links(latest),
-    locales.map(locale => `${origin}/${locale}`),
-  )
+  assert.deepEqual(links(latest), [origin + '/api/v1/toplist/options', ...locales.map(locale => `${origin}/${locale}`)])
   assert.match(example, /^Historical toplist example/)
   assert.deepEqual(links(example), [
     origin + toplistDataHref(date, 'day') + '&rank_from=21&rank_to=30',
     origin + toplistDataHref(date, 'day'),
+    origin + '/api/v1/toplist/options?list_date=2026-12-24&period_type=day&locale=zh&tag_search=%2C',
+    origin
+      + toplistDataHref(date, 'day')
+      + '&locale=zh&gallery_type=Manga,Doujinshi&tag=p%3AWake%20Up%2C%20Girls%21,l%3A%E4%B8%AD%E6%96%87&tag_mode=or&view=full&limit=1',
     ...locales.map(locale => `${origin}/${locale}${toplistSearch(date, 'day')}`),
   ])
   assert.deepEqual(links(index), [origin + '/sitemap.xml'])
@@ -161,6 +168,7 @@ test('语言代理匹配根路径和页面，跳过 API 和根目录文件', () 
   }
   for (const path of [
     '/api/v1/toplist?list_date=2024-02-29&period_type=year',
+    '/api/v1/toplist/options?locale=zh',
     '/.well-known/api-catalog',
     '/openapi.json',
     '/llms.txt',
@@ -223,6 +231,7 @@ test('榜单响应头指向实际归档的中英文页面和 JSON，排除分页
     assert.deepEqual(pageLinks(`/${locale}${query}`), [
       ...discovery,
       `</api/v1/toplist?list_date=${date}&period_type=${period}>; rel="alternate"; type="application/json"`,
+      `</api/v1/toplist/options?list_date=${date}&period_type=${period}&locale=${locale}>; rel="related"; type="application/json"`,
       `<${origin}/${locale}${suffix}>; rel="canonical"`,
       ...locales.map(lang => `<${origin}/${lang}${suffix}>; rel="alternate"; hreflang="${lang}"`),
     ])

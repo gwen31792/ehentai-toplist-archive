@@ -1,6 +1,8 @@
 export const SITE_ORIGIN = 'https://ehentai-toplist-archive.com'
 export const CONTENT_SIGNAL = 'search=yes, ai-input=yes, ai-train=yes'
 export const TOPLIST_API_PATH = '/api/v1/toplist'
+export const TOPLIST_OPTIONS_PATH = `${TOPLIST_API_PATH}/options`
+export const TOPLIST_API_PATHS = [TOPLIST_API_PATH, TOPLIST_OPTIONS_PATH]
 export const OPENAPI_PATH = '/openapi.json'
 export const LLMS_PATH = '/llms.txt'
 export const CATALOG_LINK = '</.well-known/api-catalog>; rel="api-catalog"'

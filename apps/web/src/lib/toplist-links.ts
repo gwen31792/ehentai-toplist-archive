@@ -1,5 +1,5 @@
 import { locales } from '@/i18n/routing'
-import { DISCOVERY_LINKS, SITE_ORIGIN, TOPLIST_API_PATH } from '@/lib/site'
+import { DISCOVERY_LINKS, SITE_ORIGIN, TOPLIST_API_PATH, TOPLIST_OPTIONS_PATH } from '@/lib/site'
 import { resolveToplistParams } from '@/lib/url-params'
 
 import type { PeriodType } from '@ehentai-toplist-archive/db'
@@ -7,6 +7,10 @@ import type { PeriodType } from '@ehentai-toplist-archive/db'
 // 只用归档日和周期引用整榜，避免把分页、筛选等个人状态带进公开链接。
 export function toplistSearch(date: string, period: PeriodType) {
   return `?${new URLSearchParams({ date, period_type: period })}`
+}
+
+export function toplistOptionsHref(date: string, period: PeriodType, locale: string) {
+  return `${TOPLIST_OPTIONS_PATH}?${new URLSearchParams({ list_date: date, period_type: period, locale })}`
 }
 
 export function toplistDataHref(date: string, period: PeriodType) {
@@ -27,6 +31,10 @@ export function pageLinkHeader({ pathname, searchParams }: Pick<URL, 'pathname' 
     })
     suffix = toplistSearch(selectedDateString, selectedType)
     links.push(`<${toplistDataHref(selectedDateString, selectedType)}>; rel="alternate"; type="application/json"`)
+    // 同榜 JSON 仍是唯一的替代表示。候选属于关联资源，使用当前页面语言。
+    links.push(
+      `<${toplistOptionsHref(selectedDateString, selectedType, locale)}>; rel="related"; type="application/json"`,
+    )
   }
 
   links.push(`<${SITE_ORIGIN}/${locale}${suffix}>; rel="canonical"`)
