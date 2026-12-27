@@ -1,6 +1,6 @@
-# 面向 LLM 的榜单访问实施计划
+# 面向 LLM 的榜单访问
 
-**前三阶段已上线。** 助手可以通过[原生 Markdown 榜单](#第三阶段-提供原生-markdown-榜单)直接读榜和翻页。精确查询名次、组合筛选和读取完整资料继续使用 [JSON API](#榜单-api-范围设计)。
+**本计划到第三阶段结束。** 前三阶段已上线，第四阶段的历史分析和第五阶段的 MCP 评估已取消。助手可以通过[原生 Markdown 榜单](#第三阶段-提供原生-markdown-榜单)直接读榜和翻页。精确查询名次、组合筛选和读取完整资料继续使用 [JSON API](#榜单-api-范围设计)。
 
 验收时只给联网助手[本站首页](https://ehentai-toplist-archive.com/)，请它查出 2026 年 12 月 24 日归档的日榜第 21–30 名，列出名次、标题和积分，并附上可复查的本站榜单链接。[Cloudflare Agent Readiness](https://blog.cloudflare.com/agent-readiness/) 的检查项仅作参考。
 
@@ -12,13 +12,13 @@
 | --- | --- |
 | 第一阶段 · 开放与发现（Web v78） | 从首页的 `Link` 响应头找到 [`llms.txt`](../apps/web/public/llms.txt)。[站点地图](../apps/web/src/app/sitemap.ts)收录中英文关于页和全部非空历史榜单，缺页仍收录。榜单页提供带归档日和周期的规范地址、双语链接和同榜 JSON。 |
 | 第二阶段 · 公开查询（Web v81、v82） | [API 目录](../apps/web/src/app/.well-known/api-catalog/route.ts)和 [OpenAPI](toplist.openapi.yaml)描述榜单查询和筛选选项。无需登录或执行页面脚本，即可查名次、筛选、翻页和读取画廊资料。 |
-| 第三阶段 · 原生 Markdown（Web v84） | [中文日榜](https://ehentai-toplist-archive.com/zh/index.md)和[英文日榜](https://ehentai-toplist-archive.com/en/index.md)可直接读取，普通榜单网址也支持 `Accept: text/markdown`。 |
+| 第三阶段 · 原生 Markdown（Web v84、v85） | [日榜入口](https://ehentai-toplist-archive.com/index.md)自动选择语言，也可直达[中文日榜](https://ehentai-toplist-archive.com/zh/index.md)或[英文日榜](https://ehentai-toplist-archive.com/en/index.md)。普通榜单网址支持 `Accept: text/markdown`。参数未生效时，正文提示实际榜单并在条件合法时提供 JSON 查询链接。 |
 
 **本站对所有 LLM、AI 助手及爬虫开放。** 公开内容允许任意用途，包括批量下载、索引、检索、生成回答、商业使用、训练和微调。无需注册、密钥、付费、许可、指定 User-Agent、署名或回链，不设 LLM 专属配额或频率限制。外链目标遵循各自的规则，本站爬虫仍按[采集与重试规则](toplist-operations.md#缺页与中断)访问原站。
 
 [抓取规则](../apps/web/src/app/robots.ts)与榜单 HTML、JSON 共用 `Content-Signal: search=yes, ai-input=yes, ai-train=yes`。2026-12-26 至 27 日发布时已核对公开响应、无脚本查询、双语引用和网页截图。PerplexityBot 访问抓取规则、英文首页和站点地图均返回 200。训练爬虫的访问情况和 Cloudflare 后台策略未独立验证。
 
-## 各阶段共用的榜单规则
+## 榜单规则
 
 - **归档日**取 UTC 采集日，范围从 `2023-11-15` 到 UTC 昨天，含首尾。原站「昨日」榜按采集日查询，无需再减一天。`day`、`month`、`year`、`all` 分别对应昨日、过去一个月、过去一年和全部时间。月榜和年榜按原站滚动周期计算。
 - **名次与积分**按归档日和周期保存。保留原始 `rank`，允许缺号、缺页和空榜。第 21 条记录未必是第 21 名。`0` 是真实零分，`null` 表示未知。
@@ -50,9 +50,11 @@ GET /api/v1/toplist?list_date=2026-12-24&period_type=day&gallery_type=Manga&limi
 
 ## 第三阶段 提供原生 Markdown 榜单
 
-[`llms.txt`](../apps/web/public/llms.txt) 提供中英文直链。榜单页的 `Link` 响应头以 `rel="alternate"; type="text/markdown"` 指向同语言、同日期、同周期的第一页。OpenAPI 和 API 目录继续只描述两项 JSON 操作。
+[`llms.txt`](../apps/web/public/llms.txt) 开头列出最新日榜入口和固定日期的查询示例。榜单页的 `Link` 响应头以 `rel="alternate"; type="text/markdown"` 指向同语言、同日期、同周期的第一页。OpenAPI 和 API 目录继续只描述两项 JSON 操作。
 
 ### 读取榜单
+
+从根目录请求 `/index.md` 时，[语言代理](../apps/web/src/proxy.ts)与首页一样依次按 `NEXT_LOCALE` Cookie、`Accept-Language` 和默认英语选择语言。307 跳转至 `/zh/index.md` 或 `/en/index.md`，保留原始查询串。跳转响应不缓存。
 
 以下两种请求返回相同的中文日榜第二页。将 `zh` 换成 `en` 即可读取英文版。第一种适合不能设置请求头的工具。
 
@@ -65,7 +67,7 @@ Accept: text/markdown
 
 - [Markdown 路由](../apps/web/src/app/%5Blocale%5D/index.md/route.ts)只支持 `zh` 和 `en`。`date`、`period_type` 按[网页规则](../apps/web/src/lib/url-params.ts)分别回退到 UTC 昨天和 `day`。仅对缺失或无效的字段使用默认值。空榜返回 200，保留日期和周期，不提供翻页链接。查询失败返回 500。
 - [正文生成](../apps/web/src/lib/toplist-markdown.ts)复用 [`queryToplistItems`](../apps/web/src/lib/toplist-data.ts) 及 [`compactItem`](../apps/web/src/lib/toplist-item.ts)，直接读取结构化数据。按实际记录每页 20 条，不受表格偏好和筛选影响。`page` 从 1 开始，缺失、无效或越界时返回第一页。
-- 标题中的换行折成空格，转义表格、链接和 HTML 语法。只有原站地址通过校验才给标题加链接。页尾提供同语言的整榜网页、同页精简 JSON 及可用的上一页、下一页直链。链接固定实际日期和周期，跨 UTC 零点也能继续读同一榜。
+- 标题中的换行折成空格，转义表格、链接和 HTML 语法。只有原站地址通过校验才给标题加链接。页尾提供同语言的整榜网页、同页精简 JSON、查询说明和可用的上一页、下一页直链。链接固定实际日期和周期，跨 UTC 零点也能继续读同一榜。
 
 [模拟榜单](../apps/web/test/toplist-fixture.mjs)的第一条记录排第 21 名。以下正文节选保留了第 22 名的缺口、零分和未知积分。
 
@@ -82,6 +84,15 @@ Accept: text/markdown
 | 35 | 115 | ID 115 | 未知 |
 ```
 
+### 参数未生效时的提示
+
+Markdown 只读取 `date`、`period_type` 和 `page`。正常省略参数时不提示。显式传入无效、越界、重复或不支持的参数时，标题下方会说明哪些参数未完全生效，并标明实际返回的归档日、周期和页码。重复字段沿用第一个值。遇到提示时，应先核对榜单再引用。
+
+例如，请求 `/zh/index.md?list_date=2026-12-24&period_type=day&rank_from=21&rank_to=30` 时，Markdown 仍显示 UTC 昨天的日榜第一页。此时正文有两种不同的 JSON 链接。
+
+- **按请求条件查询 JSON** 指向[指定日期第 21–30 名](https://ehentai-toplist-archive.com/api/v1/toplist?list_date=2026-12-24&period_type=day&rank_from=21&rank_to=30)。这条链接只在参数能通过[接口校验](../apps/web/src/lib/toplist-query.ts)时提供，`tag_search` 使用选项接口。若日期有歧义、名次区间不完整或参数组合非法，则不生成建议链接。
+- **页尾 JSON** 和 `Link` 中的 JSON 始终对应实际展示的榜单页。生成建议链接不会额外查询 D1。
+
 ### 同一网址选择格式
 
 [Web Worker 入口](../apps/web/custom-worker.ts)只对 `/zh` 和 `/en` 的 GET、HEAD 请求进行[内容协商](../apps/web/src/lib/toplist-negotiation.ts)。在 [Next.js Proxy 隐去请求头](https://nextjs.org/docs/app/api-reference/file-conventions/proxy#rsc-requests-and-rewrites)前排除服务端组件导航和预取。选中 Markdown 时内部改写到 `index.md` 并保留查询串。
@@ -91,12 +102,13 @@ Accept: text/markdown
 | 请求 | 结果 |
 | --- | --- |
 | `Accept: text/markdown` 或 `text/html;q=0.5, text/markdown` | Markdown |
-| 省略 `Accept`、仅 `*/*`、HTML 优先或两者权重相同且大于零 | HTML |
+| 明确列出 Markdown，与 HTML 权重相等且大于零，例如 `Accept: text/markdown, text/html, */*` | Markdown |
+| 省略 `Accept`、仅 `*/*` 或 `text/*`、HTML 权重更高 | HTML |
 | `Accept: text/markdown;q=0, */*` | HTML |
 | `Accept: text/html;q=0, text/markdown;q=0` | 两种格式都被排除，返回 406 |
 | `HEAD` | 与 GET 选择相同格式，无正文 |
 
-### 验收范围
+### Web v84 发布验收
 
 - 85 项 Web 测试、OpenAPI 校验、lint、类型检查和生产构建通过。[缓存测试](../apps/web/test/toplist-cache.test.mjs)确认网页、JSON 和 Markdown 共享一次整榜查询，命中缓存后不读 D1。[Markdown 测试](../apps/web/test/toplist-markdown.test.mjs)覆盖缺号、空榜、标题转义、跨日翻页和内容协商。
 - OpenNext 使用本地 D1 和远程 D1（仅读取）分别通过 277 和 305 次 HTTP 检查。2026-12-24 日榜中英文各 50 页、每种语言 1,000 条记录与 JSON 逐条一致。使用同一份本地数据时，改动前后的中英文桌面及移动端四组截图逐字节一致。
@@ -106,20 +118,11 @@ Accept: text/markdown
 
 本地开发可用 `pnpm nx dev web` 测试直链。验证 Worker 的格式选择需用 `pnpm nx preview web`。[默认配置](../apps/web/wrangler.jsonc)绑定远程 D1，只做读取。写入模拟数据时使用独立配置和隔离的本地 D1。
 
-## 第四阶段 历史分析
+### Web v85 发布验收
 
-按实际需求逐项确定统计口径，再决定是否扩展 API。
-
-| 能力 | 先确定的业务问题 |
-| --- | --- |
-| 画廊历史排名 | 按画廊 ID、周期、日期范围查走势。区分榜单缺失、区间缺号、没有收录该画廊，不能一律按零分或跌出榜单处理。 |
-| 两期榜单对比 | 用 ID 匹配同一画廊，约定名次升降的正负号，区分新进入指定范围和历史首次上榜。 |
-| 新上榜查询 | 确定首次进入某一周期、某个名次范围，还是全库最早出现。首次入库日期不能替代首次上榜。 |
-| 标签与上传者统计 | 确定按画廊、上榜次数还是上榜天数计数，说明画廊资料更新会影响历史聚合。 |
-| 多月综合榜单 | 先定跨月范围、重复上榜权重、积分缺失和覆盖不齐时的处理，再与待办中的多月榜单共用规则。 |
-
-跨日查询先检查[年度分区和索引](../packages/db/src/schema/toplist-items.ts)，在本地用跨年、缺页和空榜样本验证查询计划与读取量。需要新增索引时另行评估，生产变更遵循[数据库维护窗口](toplist-operations.md#生产数据库维护窗口)。
-
-## 第五阶段 按需求评估 MCP
-
-通过公开 HTTP 和 OpenAPI 能完成的任务继续沿用已有接口。若出现反复组合多次查询的实际需求，再评估只读 MCP 工具、Server Card 或 Agent Skills。暂不引入 WebMCP、OAuth、支付、向量数据库、RAG 或额外的 AI 搜索服务。
+- 89 项 Web 测试、OpenAPI 校验、lint、类型检查和 OpenNext 生产构建通过。
+- 使用隔离的本地 D1 完成 362 次 HTTP 检查，覆盖 17 个发现链接、根入口的语言跳转、GET 和 HEAD、同权协商、参数回退和纠错链接。中英文各 50 页、每种语言 1,000 条记录与同页 JSON 逐项一致。
+- 在相同本地数据下，Chromium 中英文桌面和移动端四组截图与改动前逐字节一致。翻页、前进后退和切换语言均正常。测试拦截图片及第三方请求。
+- 北京时间 2026-12-28 01:24，Web v85 接收 100% 生产流量。线上构建 ID 与发布产物一致，D1、静态资源绑定和运行配置保持不变。
+- 公开域名通过 144 次 HTTP 检查，覆盖全部 17 个发现链接、语言跳转、同权协商、带逗号的标签、纠错链接及文首验收题。中英文榜单第 1、2、50 页与同页 JSON 一致。
+- Chromium 线上复验翻页、前进后退、语言与周期切换及空榜，拦截图片及第三方请求。与 v84 线上截图相比，中文两组完全一致，英文桌面和移动端分别有 156 和 66 个像素不同，单通道最大差值为 1。

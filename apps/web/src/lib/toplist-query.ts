@@ -1,4 +1,4 @@
-import { SITE_ORIGIN } from '@/lib/site'
+import { SITE_ORIGIN, TOPLIST_API_PATH, TOPLIST_OPTIONS_PATH } from '@/lib/site'
 import { getLatestListDate } from '@/lib/toplist-date'
 import { isPeriodType, isValidListDate } from '@/lib/url-params'
 
@@ -9,6 +9,7 @@ import type { PeriodType } from '@ehentai-toplist-archive/db'
 const commonParams = ['list_date', 'period_type', 'locale', 'page', 'limit']
 const toplistParams = new Set([...commonParams, 'rank_from', 'rank_to', 'gallery_type', 'tag', 'tag_mode', 'view'])
 const optionsParams = new Set([...commonParams, 'tag_search'])
+const markdownQueryParams = new Set([...toplistParams, ...optionsParams, 'date'])
 const numericParams = new Set(['rank_from', 'rank_to', 'page', 'limit'])
 
 export interface BoardQuery {
@@ -130,11 +131,27 @@ function encodeValue(value: string) {
   return encodeURIComponent(value).replace(/[!'()*]/g, char => '%' + char.charCodeAt(0).toString(16).toUpperCase())
 }
 
+function encodeSearch(params: Map<string, string[]>) {
+  return '?' + Array.from(params, ([key, values]) => key + '=' + values.map(encodeValue).join(',')).join('&')
+}
+
 function nextPageHref(path: string, query: BoardQuery) {
   const params = new Map(query.params)
   params.set('page', [String(query.page + 1)])
-  const search = Array.from(params, ([key, values]) => key + '=' + values.map(encodeValue).join(',')).join('&')
-  return `${SITE_ORIGIN}${path}?${search}`
+  return SITE_ORIGIN + path + encodeSearch(params)
+}
+
+// 从误传给 Markdown 的参数还原 API 请求。只补缺省值，拒绝有歧义的日期或不合法的筛选组合。
+export function suggestedApiHref(search: string, date: string, period: PeriodType) {
+  const params = readParams(search, markdownQueryParams)
+  if (typeof params === 'string' || (params.has('date') && params.has('list_date'))) return null
+  const listDate = params.get('list_date') ?? params.get('date') ?? [date]
+  params.delete('date')
+  const query = encodeSearch(new Map([['list_date', listDate], ['period_type', [period]], ...params]))
+  const options = params.has('tag_search')
+  const parsed = options ? parseToplistOptionsQuery(query) : parseToplistQuery(query)
+  if (typeof parsed === 'string') return null
+  return SITE_ORIGIN + (options ? TOPLIST_OPTIONS_PATH : TOPLIST_API_PATH) + query
 }
 
 // 两条路径都对匹配结果分页，越界只返回空页，不回退到第一页。

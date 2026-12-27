@@ -15,6 +15,7 @@ import robots from '../src/app/robots.ts'
 import sitemap, { dynamic } from '../src/app/sitemap.ts'
 import { locales } from '../src/i18n/routing.ts'
 import { toplistDataHref, toplistSearch } from '../src/lib/toplist-links.ts'
+import { preserveMarkdownSearch } from '../src/lib/toplist-negotiation.ts'
 import proxy, { config } from '../src/proxy.ts'
 
 const origin = 'https://ehentai-toplist-archive.com'
@@ -66,27 +67,30 @@ test('API 目录列出主查询和选项，GET 和无正文的 HEAD 都提供目
 
 test('llms.txt 独立说明政策和查询方法，区分最新日榜和固定历史示例', () => {
   const body = readFileSync(new URL('../public/llms.txt', import.meta.url), 'utf8')
-  const [intro, reference, latest, example, index] = body.split(/^## /m)
+  const [intro, latest, example, reference, rules, policy, index] = body.split(/^## /m)
   const links = section => [...section.matchAll(/^- \[.+?\]\(([^)]+)\)/gm)].map(match => match[1])
   const date = '2026-12-24'
   assert.match(intro, /^# E-Hentai Toplist Archive\n\n> /)
-  assert.match(intro, /GET `\/api\/v1\/toplist` requires both `list_date` and `period_type`/)
-  assert.ok(intro.includes('GET `/api/v1/toplist/options`'))
+  assert.match(rules, /GET `\/api\/v1\/toplist` requires both `list_date` and `period_type`/)
+  assert.ok(rules.includes('GET `/api/v1/toplist/options`'))
   for (const field of ['tags[].value', 'view=full', 'page_count', 'tag_search', '%252C', 'p:Wake Up, Girls!']) {
-    assert.ok(intro.includes(field), field)
+    assert.ok(rules.includes(field), field)
   }
   assert.doesNotMatch(body, /after_rank|gallery_id=/)
-  assert.match(intro, /model training and fine-tuning/)
-  assert.match(intro, /Accept: text\/markdown/)
-  assert.match(intro, /Markdown lists 20 archived entries/)
+  assert.match(policy, /model training and fine-tuning/)
+  assert.match(rules, /Accept: text\/markdown/)
+  assert.match(rules, /ignored parameters/)
+  assert.match(rules, /Markdown lists 20 archived entries/)
   assert.doesNotMatch(body, /about#query/)
   assert.doesNotMatch(body, /\/api\/data|\/api\/toplist/)
   assert.deepEqual(links(reference), [origin + '/openapi.json', origin + '/.well-known/api-catalog'])
-  assert.ok(!intro.includes(date))
+  assert.ok(!(intro + latest).includes(date))
+  assert.match(latest, /^Latest daily toplist/)
   assert.deepEqual(links(latest), [
+    origin + '/index.md',
+    ...locales.map(locale => `${origin}/${locale}/index.md`),
     origin + '/api/v1/toplist/options',
     ...locales.map(locale => `${origin}/${locale}`),
-    ...locales.map(locale => `${origin}/${locale}/index.md`),
   ])
   assert.match(example, /^Historical toplist example/)
   assert.deepEqual(links(example), [
@@ -168,9 +172,9 @@ test('动态站点地图通过各年联合索引一次查出非空榜单，跳�
   assert.equal(plans.length, 2)
 })
 
-test('语言代理匹配根路径和页面，跳过 API 和根目录文件', () => {
+test('语言代理匹配根路径、Markdown 根入口和页面，跳过带语言的直链、API 和静态文件', () => {
   const matches = url => unstable_doesMiddlewareMatch({ config, nextConfig, url })
-  for (const path of ['/', '/?date=2024-02-29&period_type=year&page=2', '/about', '/en', '/zh/about']) {
+  for (const path of ['/', '/index.md', '/?date=2024-02-29&period_type=year&page=2', '/about', '/en', '/zh/about']) {
     assert.equal(matches(path), true, path)
   }
   for (const path of [
@@ -197,11 +201,31 @@ test('根路径按 Cookie、浏览器语言权重和默认语言依次选择，3
     [query, { ...weighted, Cookie: 'NEXT_LOCALE=zh' }, 'zh'],
     [query, { 'Accept-Language': 'zh-CN', 'Cookie': 'NEXT_LOCALE=invalid' }, 'zh'],
   ]) {
-    const response = proxy(new NextRequest(origin + '/' + search, { headers }))
-    assert.equal(response.status, 307)
-    assert.equal(response.headers.get('Location'), `${origin}/${locale}${search}`)
-    assert.equal(response.headers.get('Link'), discovery.join(', '))
+    for (const path of ['', '/index.md']) {
+      const response = proxy(new NextRequest(origin + (path || '/') + search, { headers }))
+      assert.equal(response.status, 307)
+      assert.equal(response.headers.get('Location'), `${origin}/${locale}${path}${search}`)
+      assert.equal(response.headers.get('Link'), discovery.join(', '))
+      if (path) {
+        assert.equal(response.headers.get('Cache-Control'), 'private, no-store')
+        assert.equal(response.headers.get('Vary'), 'Accept-Language, Cookie')
+      }
+    }
   }
+})
+
+test('Markdown 根入口保留原始标签分隔符、转义和语言代理响应头', () => {
+  const query = '?tag=p%3AWake%20Up%2C%20Girls%21,l%3Achinese&tag_mode=or'
+  const url = new URL('/index.md' + query, origin)
+  const normalized = new URLSearchParams(query).toString()
+  const response = proxy(new NextRequest(origin + '/index.md?' + normalized))
+  const redirect = preserveMarkdownSearch(url, response)
+  assert.equal(redirect.status, 307)
+  assert.equal(redirect.headers.get('Location'), '/en/index.md' + query)
+  assert.equal(redirect.headers.get('Link'), discovery.join(', '))
+  assert.equal(redirect.headers.get('Cache-Control'), 'private, no-store')
+  const external = Response.redirect('https://example.org/', 307)
+  assert.equal(preserveMarkdownSearch(url, external), external)
 })
 
 test('显式语言优先于 Cookie，更新语言偏好并将有效期设为一年', () => {

@@ -1,5 +1,16 @@
 import { CONTENT_SIGNAL, DISCOVERY_LINKS } from './site'
 
+// next-intl 选择语言后，OpenNext 会重新编码 Location。恢复原串，保留标签分隔符和非法转义。
+export function preserveMarkdownSearch(url: URL, response: Response) {
+  const location = response.headers.get('Location')
+  if (response.status !== 307 || !location) return response
+  const target = new URL(location, url)
+  if (target.origin !== url.origin || target.search === url.search) return response
+  const redirect = new Response(response.body, response)
+  redirect.headers.set('Location', target.pathname + url.search)
+  return redirect
+}
+
 // 两种表示都是 UTF-8。先按具体程度选中各自的权重，显式 q=0 不能被通配符覆盖。
 function preferredFormat(accept: string) {
   const weights = new Map<string, number>()
@@ -29,8 +40,10 @@ function preferredFormat(accept: string) {
   const quality = (type: string) => weights.get(type + ';charset=utf-8') ?? weights.get(type)
   const fallback = quality('text/*') ?? quality('*/*') ?? 0
   const html = quality('text/html') ?? fallback
-  const markdown = quality('text/markdown') ?? fallback
-  if (markdown > html) return 'markdown'
+  const explicitMarkdown = quality('text/markdown')
+  const markdown = explicitMarkdown ?? fallback
+  // 同权时只响应明确列出的 Markdown，避免浏览器的通配符改变页面格式。
+  if (markdown > html || (markdown > 0 && explicitMarkdown === html)) return 'markdown'
   return html > 0 ? 'html' : null
 }
 
