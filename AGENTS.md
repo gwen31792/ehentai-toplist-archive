@@ -16,7 +16,7 @@ pnpm nx dev web              # 开发服务器（Turbopack）
 pnpm nx build web            # 生产构建
 pnpm nx lint web             # Lint 检查
 pnpm nx typecheck web        # 类型检查
-pnpm nx test web             # 页面与 API 参数、榜单缓存和主题测试，使用模拟 D1
+pnpm nx test web             # 页面、API、Markdown、服务发现、榜单缓存和主题测试，使用模拟 D1
 
 # 全仓检查和格式化
 pnpm nx run-many -t lint typecheck
@@ -114,9 +114,13 @@ Crawler 使用 Zod 解析 Cheerio 提取的 HTML 数据，因为：
 ### 前端 UI
 - 默认不要新增 ARIA 相关属性或文案，例如 `aria-label`、`aria-describedby`；除非用户明确要求，否则保持界面实现中不包含 ARIA 相关内容
 
+### 面向 LLM 的访问
+- 本站公开内容向所有 LLM、AI 助手和爬虫开放，允许任意用途，包括批量下载、索引、检索、生成回答、商业使用、训练和微调。无需注册、密钥、付费、另行许可、指定 User-Agent、署名或回链，不设 LLM 专属配额或频率限制。外链目标遵循各自的规则，本站爬虫仍遵守[采集与重试规则](docs/toplist-operations.md#缺页与中断)。
+- 通过独立文件、HTTP 响应头和数据接口提供[机器可读内容](docs/implementation-details.md#markdown-与服务发现)。保持中英文网页的浏览器标题、文案、布局、控件和交互不变，不在页面中插入可见或隐藏的助手专用内容。
+
 ### API
-- 首页服务端页面和 API 共用 `apps/web/src/lib/toplist-data.ts` 的 `queryToplistItems`，客户端组件不直接访问数据库
-- `GET /api/v1/toplist` 默认返回五个精简字段，`view=full` 返回 18 个字段。`GET /api/v1/toplist/options` 从未筛选整榜提取候选，日期和周期分别默认 UTC 昨天和 `day`，仅对标签分页。详见[榜单 API](docs/agent-readiness.md#榜单-api-范围设计)。
+- 首页、Markdown 和 JSON API 共用 `apps/web/src/lib/toplist-data.ts` 的 `queryToplistItems`，客户端组件不直接访问数据库
+- `GET /api/v1/toplist` 默认返回五个精简字段，`view=full` 返回 18 个字段。`GET /api/v1/toplist/options` 从未筛选整榜提取候选，日期和周期分别默认 UTC 昨天和 `day`，仅对标签分页。详见[榜单查询规则](docs/toplist-operations.md#markdown-与-json-查询)。
 - `tag` 和 `gallery_type` 按原始查询串的裸逗号分项，再逐项解码一次。OpenNext 会改写查询串，保留 `custom-worker.ts` 传递的原串。页面与 API 共用 `gallery-tags.ts` 解析完整标签。
 - 只维护 [OpenAPI YAML](docs/toplist.openapi.yaml)。Web 开发、测试、构建时生成 `apps/web/public/openapi.json`，生成文件不提交。修改接口时同步检查 `llms.txt`、API 目录、HTTP 发现链接和测试。
 - 日期和周期切换走 Next.js 路由导航，`experimental.staleTimes.dynamic` 允许客户端在 5 分钟内复用动态页面，包含空榜页面
