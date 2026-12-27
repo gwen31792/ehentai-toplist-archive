@@ -18,7 +18,7 @@ Choose types from `gallery_types` and complete tags from `tags[].value`. Both co
 
 Use the same `locale` in both requests. The default `en` matches original tags. Use `zh` for Chinese values with original fallback. Never infer a unique original from a translation. You can skip the options request when you know the values.
 
-Omit both rank bounds to search the entire board. Pass `gallery_type` and `tag` at most once each. Trim values, keep prefixes and match case exactly. Both groups must match when supplied. Types match any selected type. With `tag_mode=or` (default), any selected tag suffices. The current page rule for `and` requires a nonempty gallery tag list with every gallery tag in the selection. A missing field cannot match its filter. For the ten highest-ranked Manga entries, use `gallery_type=Manga&limit=10`.
+Omit both rank bounds to search the entire board. Pass `gallery_type` and `tag` at most once each. Trim values, keep prefixes and match case exactly. Both groups must match when supplied. Types match any selected type. With `tag_mode=or` (default), any selected tag suffices. With `tag_mode=and`, a gallery must have all selected tags and may have additional tags. A missing field cannot match its filter. For the ten highest-ranked Manga entries, use `gallery_type=Manga&limit=10`.
 
 Percent-encode each array element separately as UTF-8, then join the encoded elements with literal commas. An internal comma is `%2C`. A literal plus is `%2B`, an ampersand is `%26`, and a literal `%2C` is `%252C`. For example, `locale=zh&tag=p%3AWake%20Up%2C%20Girls%21,l%3A%E4%B8%AD%E6%96%87` selects two tags, `p:Wake Up, Girls!` and `l:中文`. Do not encode the joined list again.
 

@@ -94,7 +94,7 @@ paths:
           example: ['l:chinese', 'l:japanese']
         - name: tag_mode
           in: query
-          description: Use or to match any selected tag. The current page rule for and requires a nonempty gallery tag list with every gallery tag in the selected set.
+          description: With `or`, any selected tag suffices. With `and`, a gallery must have all selected tags and may have additional tags.
           schema: { type: string, enum: [or, and], default: or }
           example: or
         - $ref: '#/components/parameters/Locale'

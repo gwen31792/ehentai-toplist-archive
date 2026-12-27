@@ -111,7 +111,7 @@
       "matchAnyShort": "Any tag",
       "matchAllShort": "All tags",
       "matchAnyHint": "Show galleries when any of their tags are selected",
-      "matchAllHint": "Show galleries only when all of their tags are selected"
+      "matchAllHint": "Show galleries with all selected tags, even if they have other tags"
     },
     "datePicker": {
       "selectDate": "Pick a date"

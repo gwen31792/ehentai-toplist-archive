@@ -141,7 +141,7 @@ Sitemap: https://ehentai-toplist-archive.com/sitemap.xml
 | 两者 | `page`、`limit` | 默认第 1 页、每页 20 条。越界返回空页，沿 `next` 读取后续页 |
 | 主查询 | `rank_from`、`rank_to` | 原始名次闭区间，两端同时传入或同时省略。起点不得超过终点，查单名时两端相等 |
 | 主查询 | `gallery_type`、`tag` | 分别接受[字符串数组](#包含逗号的标签)，逐项去掉首尾空白，区分大小写精确匹配。类型命中任一即可，两组条件需同时满足 |
-| 主查询 | `tag_mode` | 默认 `or`，命中任一标签即可。`and` 沿用[页面规则](../apps/web/src/lib/table-filters.ts)，要求画廊标签非空且每个标签都在已选集合中。[语义修正](tag-filter-and.md)另行处理 |
+| 主查询 | `tag_mode` | 默认 `or`，命中任一已选标签即可。`and` 要求画廊包含全部已选标签，允许有其他标签。省略 `tag` 时不限制标签，显式传入全部候选标签时仍按 `tag_mode` 筛选 |
 | 主查询 | `view` | 默认 `compact`。选 `full` 仅扩展条目字段 |
 | 筛选选项 | `tag_search` | 单个搜索词，按完整标签忽略大小写做子串匹配。英文逗号属于搜索词 |
 

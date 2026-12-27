@@ -375,14 +375,14 @@ test('从完整中文候选到双数组组合查询，逐页按原名次读完�
   )
 })
 
-test('同一份中文整榜在页面和 API 使用完整标签，保留现有 OR 和 AND 行为', async t => {
+test('页面和 API 按完整中文标签筛选，译名中的逗号不拆分', async t => {
   const { db } = setupToplistDb(t)
   db.exec(exampleBoard)
   const data = await queryToplistItems('2026-12-24', 'day')
   const selected = new Set(['p:Wake Up, Girls!', 'l:中文'])
   for (const [mode, expected] of [
     ['or', [101, 103, 108]],
-    ['and', [101, 108]],
+    ['and', [101]],
   ]) {
     const filters = buildColumnFilters(selected, null, mode)
     const rows = model(data, 20, filters, 'zh').getFilteredRowModel().rows
@@ -401,6 +401,45 @@ test('同一份中文整榜在页面和 API 使用完整标签，保留现有 OR
     const html = render(data, 20, 'zh', { layout })
     assert.equal(html.match(/title="parody:Wake Up, Girls!"/g)?.length, 2)
     assert.doesNotMatch(html, /title="other:Girls!"|title="parody:Wake Up"/)
+  }
+})
+
+test('页面和 API 的 AND 要求包含所有已选标签，允许额外标签，单选与 OR 一致', async t => {
+  const { db } = setupToplistDb(t)
+  // 缺少译文时，中文页面和 API 都按原文完整匹配。第 5 名的重复标签不能代替缺少的 B。
+  const tags = ['a:A', 'p:B', 'a:A, p:B', 'a:A, p:B, g:C', 'a:A, a:A', 'g:C', null]
+  const item = db.prepare("INSERT INTO toplist_items_2026 VALUES(?,?,'2026-12-24','day',NULL)")
+  const gallery = db.prepare('INSERT INTO galleries(gallery_id,tags) VALUES(?,?)')
+  for (const [i, value] of tags.entries()) {
+    item.run(i + 1, i + 1)
+    gallery.run(i + 1, value)
+  }
+  const data = await queryToplistItems('2026-12-24', 'day')
+  for (const [selected, mode, expected] of [
+    [['a:A', 'p:B'], 'or', [1, 2, 3, 4, 5]],
+    [['a:A', 'p:B'], 'and', [3, 4]],
+    [['a:A', 'p:B', 'g:C'], 'and', [4]],
+    [['a:A'], 'or', [1, 3, 4, 5]],
+    [['a:A'], 'and', [1, 3, 4, 5]],
+    [['a:A', 'p:b'], 'and', []],
+    [['a:A', 'g:B'], 'and', []],
+    [['a:A', 'p:missing'], 'and', []],
+  ]) {
+    const filters = buildColumnFilters(new Set(selected), null, mode)
+    const rows = model(data, 20, filters, 'zh').getFilteredRowModel().rows
+    const query = zhBoard + '&tag=' + selected.map(encodeURIComponent).join(',') + '&tag_mode=' + mode
+    const result = await readApi(query)
+    assert.deepEqual(
+      rows.map(row => row.original.rank),
+      expected,
+      query,
+    )
+    assert.deepEqual(
+      result.items.map(row => row.rank),
+      expected,
+      query,
+    )
+    assert.equal(result.matched_count, expected.length, query)
   }
 })
 
@@ -870,13 +909,24 @@ test('默认全选不排除空标签或空类型，保留跨榜选择、主动�
     1000,
   )
   assert.equal(selected(new Set()).length, 0)
+  assert.equal(selected(new Set(), null, 'and').length, 0)
   assert.equal(selected(null, new Set()).length, 0)
   assert.equal(selected(new Set(['missing'])).length, 0)
   assert.equal(selected(new Set(['missing', 'a:selected'])).length, 37)
+  assert.equal(selected(new Set(['missing', 'a:selected']), null, 'and').length, 0)
   assert.equal(selected(null, new Set(['Art'])).length, 37)
   assert.equal(selected(new Set(['a:selected']), new Set(['Other'])).length, 0)
-  assert.equal(selected(new Set(['b:other']), null, 'and').length, 962)
-  assert.equal(selected(new Set(['b:other', 'a:selected']), null, 'and').length, 999)
+  assert.equal(selected(new Set(['b:other']), null, 'and').length, 999)
+  assert.equal(selected(new Set(['b:other', 'a:selected']), null, 'and').length, 37)
+})
+
+test('全部标签模式下，页面默认全选不启用标签过滤，保留无标签的首行和全部 1,000 条', async t => {
+  const render = await createTableRenderer(t)
+  const html = render(rows(1000), 10, 'en', { tagFilterMode: 'and' })
+  assert.match(html, />Title 1</)
+  assert.match(html, /1,000 total/)
+  assert.match(html, /Page 1 of 100/)
+  assert.doesNotMatch(html, /[\d,]+ matched/)
 })
 
 async function createTableRenderer(t) {

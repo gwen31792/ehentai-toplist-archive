@@ -27,8 +27,14 @@ export const filterTags: FilterFn<QueryResponseItem> = (
   return matchesTags(row.getValue<string[]>(id), tags, mode)
 }
 
-// 页面和 API 沿用原有 AND 语义，要求这一行的所有标签都在已选集合内。
-export function matchesTags(values: string[], tags: Set<string>, mode: TagFilterMode) {
-  if (!tags.size || !values.length) return false
-  return mode === 'or' ? values.some(tag => tags.has(tag)) : values.every(tag => tags.has(tag))
+// 页面和 API 共用此规则。AND 要求画廊包含全部已选标签，允许有其他标签。
+export function matchesTags(galleryTags: string[], selectedTags: Set<string>, mode: TagFilterMode) {
+  if (!selectedTags.size || !galleryTags.length) return false
+  if (mode === 'or') return galleryTags.some(tag => selectedTags.has(tag))
+
+  if (selectedTags.size > galleryTags.length) return false
+  for (const tag of selectedTags) {
+    if (!galleryTags.includes(tag)) return false
+  }
+  return true
 }
