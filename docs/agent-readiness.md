@@ -6,7 +6,7 @@
 
 ## 实施进度与新对话起点
 
-第一阶段和第二阶段已完成。Web v81 已上线统一查询、[OpenAPI 规范](toplist.openapi.yaml)和 API 目录，详见[第二阶段发布验收](#第二阶段发布验收)。Web v82 已发布榜单查询扩展和筛选选项，详见[扩展发布验收](toplist-api-expansion.md#发布验收)。
+第一阶段和第二阶段已完成。[Web v81](#第二阶段发布验收) 上线统一查询、[OpenAPI 规范](toplist.openapi.yaml)和 API 目录。[Web v82](#榜单查询扩展验收) 增加完整资料、组合筛选及[筛选选项](#榜单筛选选项)。
 
 - [x] **第一阶段**　开放访问和页面发现。
   - [x] 实现使用政策、根目录文件和 HTTP 发现链接，通过 Web 检查、OpenNext 本地预览与原界面截图比对。
@@ -16,8 +16,7 @@
 - [x] **第二阶段设计稿**　整理[用户需求和接口约定](#榜单-api-范围设计)，用[开发工具](#开发工具与分工)验证规范、样例和类型生成。
 - [x] **第二阶段开发**　在现有 Web Worker 内实现统一查询，移除旧路由，同步更新 OpenAPI、API 目录、发现链接和测试。
 - [x] **第二阶段发布**　发布 Web 后核对公开域名的发现入口、统一查询、旧地址 404 和双语引用。
-- [x] **第二阶段补充**　按[榜单 OpenAPI 扩展实施计划](toplist-api-expansion.md)提供完整资料、组合筛选和候选查询，已完成本地验收。
-- [x] **扩展发布**　Web v82 已上线，两条操作路径、发现入口、组合筛选和分页均已复验。
+- [x] **第二阶段扩展**　[Web v82 验收](#榜单查询扩展验收)覆盖两条操作路径、发现入口、含逗号标签的组合查询与翻页。
 - [ ] **第三阶段**　直接从榜单数据生成 Markdown，支持内容协商和独立链接。
 - [ ] **第四阶段**　按实际需求增加历史分析能力，逐项确定统计口径。
 - [ ] **第五阶段**　根据调用场景评估 MCP，记录是否值得接入。
@@ -141,14 +140,31 @@ Sitemap: https://ehentai-toplist-archive.com/sitemap.xml
 | 两者 | `locale` | 默认 `en`，`zh` 使用中文标签，译文缺失或边界不确定时回退原文。选项和主查询应使用同一语言 |
 | 两者 | `page`、`limit` | 默认第 1 页、每页 20 条。越界返回空页，沿 `next` 读取后续页 |
 | 主查询 | `rank_from`、`rank_to` | 原始名次闭区间，两端同时传入或同时省略。起点不得超过终点，查单名时两端相等 |
-| 主查询 | `gallery_type`、`tag` | 分别接受字符串数组，逐项去掉首尾空白，区分大小写精确匹配。类型命中任一即可，两组条件需同时满足 |
-| 主查询 | `tag_mode` | 默认 `or`，命中任一标签即可。`and` 沿用页面规则，要求画廊标签非空且每个标签都在已选集合中 |
+| 主查询 | `gallery_type`、`tag` | 分别接受[字符串数组](#包含逗号的标签)，逐项去掉首尾空白，区分大小写精确匹配。类型命中任一即可，两组条件需同时满足 |
+| 主查询 | `tag_mode` | 默认 `or`，命中任一标签即可。`and` 沿用[页面规则](../apps/web/src/lib/table-filters.ts)，要求画廊标签非空且每个标签都在已选集合中。[语义修正](tag-filter-and.md)另行处理 |
 | 主查询 | `view` | 默认 `compact`。选 `full` 仅扩展条目字段 |
 | 筛选选项 | `tag_search` | 单个搜索词，按完整标签忽略大小写做子串匹配。英文逗号属于搜索词 |
 
-数组参数各传一次，先对每个值做 UTF-8 百分号编码，再用裸英文逗号连接。标签内的逗号写成 `%2C`，字面 `%2C` 写成 `%252C`。参见[包含逗号的标签](toplist-api-expansion.md#包含逗号的标签)。
+主查询只传日期和周期时，在整张榜中按原始名次升序取前 20 条已归档记录。若只想看原榜前 20 名，需指定 `rank_from=1&rank_to=20`。缺少第 3 名时，前一种查询可以取到第 21 名，后一种最多返回 19 条。
 
-只传日期和周期时，在整张榜中按原始名次升序取前 20 条已归档记录。若只想看原榜前 20 名，需指定 `rank_from=1&rank_to=20`。缺少第 3 名时，前一种查询可以取到第 21 名，后一种最多返回 19 条。
+#### 榜单筛选选项
+
+从未筛选整榜中[提取候选](../apps/web/src/lib/gallery-tags.ts)。类型和标签分别去空、去重、排序，保留同名但前缀不同的标签。用 `gallery_types` 中的类型和 `tags[].value` 中的完整标签查询，保持相同的 `locale`。`namespace` 和 `label` 仅供展示，不能从译文反推唯一原文。
+
+- `archive` 给出 `first_date`、`latest_date` 和 `period_types`。`latest_date` 始终是 UTC 昨天。空榜保留请求日期和归档范围，返回空候选及零计数。首次省略日期或周期时，后续跟随 `next` 可避免跨 UTC 零点换榜。
+- `tag_search` 只筛标签。每页都返回全部 `gallery_types` 及 `type_count`。`archived_count` 和 `tag_count` 分别统计整榜条目和搜索前的标签总数。`matched_tag_count` 与 `page_count` 按搜索后的标签计算。
+
+例如，先看 [2026-12-24 日榜的语言标签](https://ehentai-toplist-archive.com/api/v1/toplist/options?list_date=2026-12-24&period_type=day&locale=zh&tag_search=l%3A)，再用实际候选 `l:汉语` [查看排名最高的三条 Manga 或 Doujinshi 的完整资料](https://ehentai-toplist-archive.com/api/v1/toplist?list_date=2026-12-24&period_type=day&locale=zh&gallery_type=Manga,Doujinshi&tag=l%3A%E6%B1%89%E8%AF%AD&view=full&limit=3)。
+
+#### 包含逗号的标签
+
+`gallery_type` 和 `tag` 都是 [OpenAPI 表单数组](https://spec.openapis.org/oas/v3.1.2.html#delimiters-in-parameter-values)（`style: form`、`explode: false`），各传一次。逐项做 UTF-8 百分号编码，再用未编码的英文逗号连接。值内的逗号写作 `%2C`，字面 `%2C` 写作 `%252C`。空格可用 `%20` 或 `+`，字面加号和 `&` 分别用 `%2B`、`%26`。
+
+OpenNext 会把分隔逗号改写成 `%2C`，还会把非法的 `%ZZ` 改成 `%25ZZ`。[Worker 入口](../apps/web/custom-worker.ts)通过当前请求的 `cf.toplistSearch` 把原始查询串交给[路由处理函数](../apps/web/src/lib/toplist-handler.ts)。先按 `&` 和每对的首个 `=` 取出参数，解码名称后检查重复。只对这两个数组先按裸逗号分项，再逐项解码一次。生成 `next` 时也逐项编码，避免用 `URLSearchParams` 整体解码或重编码列表。
+
+[爬虫](../apps/crawler/src/tag-translation.ts)按原文顺序写入译文并保留前缀。译名内的英文逗号后可能[有空格](https://github.com/EhTagTranslation/Database/blob/v7.30792.1/database/parody.md?plain=1#L1414)，也可能[没有空格](https://github.com/EhTagTranslation/Database/blob/v7.30792.1/database/parody.md?plain=1#L2672)。[页面和 API](../apps/web/src/lib/gallery-tags.ts)沿用原文的逗号分隔格式，读取译文时只把后接命名空间前缀的逗号视为候选边界，保留译名内部的逗号和空格。
+
+存在原文时逐项核对数量和前缀，缺译或无法对齐时整行回退原文。只有译文的旧记录按前缀划分。原文自身的歧义逗号或译名中形似新标签的片段可能无法还原，生产库受影响的行数未知。
 
 #### 成功响应
 
@@ -191,20 +207,22 @@ GET /api/v1/toplist?list_date=2026-12-24&period_type=day&rank_from=21&rank_to=23
 | `matched_count` | 应用类型和标签筛选后的总数，未筛选时等于区间条数 | 若区间有记录，则没有符合筛选条件的条目 |
 | `items.length` | 应用 `page` 和 `limit` 后本页的条数 | 若 `matched_count` 大于零，则页码超过末页 |
 
-- **条目**　默认返回 `rank`、`gallery_id`、`gallery_name`、`points`、`gallery_url`。[完整视图](toplist-api-expansion.md#返回资料)共 18 个字段，含双语标签、类型、发布时间、上传者、页数、评分、相关链接和预览图尺寸。缺标题时用 `ID 103` 这样的占位文字。原站地址缺失或未通过 [`validGalleryUrl`](../apps/web/src/lib/gallery-url.ts) 时返回 `null`。缺详情仍保留排名，涉及缺失属性的筛选无法命中该条目。
+- **精简条目**　默认返回 `rank`、`gallery_id`、`gallery_name`、`points`、`gallery_url`。缺标题时用 `ID 115` 这样的占位文字。缺详情仍保留排名，涉及缺失属性的筛选无法命中该条目。
+- **完整条目**　[`view=full`](../apps/web/src/lib/toplist-item.ts) 在精简条目上增加类型、发布时间、上传者、页数、五星评分、双语标签、相关链接及预览图尺寸，共 18 个字段。`tags` 和 `tags_zh` 按原顺序返回完整数组，保留前缀，缺标签返回 `[]`。只有日期时不补午夜。积分和评分都区分 `0` 与 `null`。
+- **链接与图片**　原站地址未通过[校验](../apps/web/src/lib/gallery-url.ts)时，`gallery_url` 和 `exhentai_url` 均为 `null`。上传者主页、种子页和预览图独立校验，缺失或无效时返回 `null`。宽高只取当前预览图已同步的尺寸。
 - **来源**　`sources.zh` 和 `sources.en` 是[本站同榜网页](../apps/web/src/lib/toplist-links.ts)的绝对地址，仅含日期和周期。它们用于复查整榜，独立于筛选、分页和 Cookie。
-- **翻页**　`page_size` 为每页上限，`page_count` 为匹配总数除以页长向上取整，无匹配时为 0。`next` 保留榜单、全部筛选条件和视图，只递增页码。末页和越界页返回 `null`。补录或资料更新可能影响后续请求。
+- **翻页**　`page_size` 为每页上限，`page_count` 为匹配总数除以页长向上取整，无匹配时为 0。`next` 是本站固定域名下的绝对 URL，保留榜单、全部筛选条件和视图，只递增页码。末页和越界页返回 `null`。补录或资料更新可能影响后续请求。
 
 #### 筛选与翻页示例
 
-先在中文标签中搜索 `Wake Up,`，把返回的完整 `tags[].value` 传给主查询。下例用模拟榜单中的 `p:Wake Up, Girls!` 和 `l:中文` 组合，匹配第 21、23、28 名。第二行查询后直接跟随响应中的 `next`，无需手动重建 URL。
+以下两条请求使用[模拟榜单](../apps/web/test/toplist-fixture.mjs)。先搜索 `Wake Up,`，再把候选 `p:Wake Up, Girls!` 和 `l:中文` 作为两个完整值传给主查询。响应示例见 [OpenAPI](toplist.openapi.yaml) 中的 `comma` 和 `firstPage`。
 
 ```http
 GET /api/v1/toplist/options?list_date=2026-12-24&period_type=day&locale=zh&tag_search=Wake%20Up%2C
 GET /api/v1/toplist?list_date=2026-12-24&period_type=day&locale=zh&gallery_type=Manga,Doujinshi&tag=p%3AWake%20Up%2C%20Girls%21,l%3A%E4%B8%AD%E6%96%87&tag_mode=or&view=full&limit=1
 ```
 
-选项从未筛选整榜提取。每页都返回全部 `gallery_types`，只对标签分页。`tag_count` 在搜索前统计，`matched_tag_count` 和页数在搜索后统计。归档上限 `archive.latest_date` 始终是 UTC 昨天，即使该日为空也不换榜。详见[完整请求与响应](toplist-api-expansion.md#端到端验收样例)。
+沿第二条请求的 `next` 依次读到第 21、23、28 名，三页的 `matched_count` 均为 3。仅筛 `p:Wake Up, Girls!` 命中 21、23，单独筛 `p:Wake Up` 或 `Girls!` 均无命中。切换视图不改变 ID、名次和计数。
 
 以下两次查询分别回答「原榜前十中有几条 Manga」和「排名最高的十条 Manga 是哪些」。2026-12-26 读取的 [12 月 24 日归档日榜](https://ehentai-toplist-archive.com/zh?date=2026-12-24&period_type=day)有 1,000 条记录，其中 Manga 有 50 条。按样本在本地筛选，第一条请求命中 0 条，第二条请求命中 50 条、第一页返回 10 条，首尾分别为原榜第 59 和 249 名。
 
@@ -235,7 +253,11 @@ GET /api/v1/toplist?list_date=2026-12-24&period_type=day&gallery_type=Manga&limi
 
 Web 开发依赖包括 Redocly CLI、Ajv 和 ajv-formats。运行 `pnpm nx test web` 时自动检查规范、示例和[路由的实际输出](../apps/web/test/toplist-openapi.test.mjs)。客户端类型生成和版本比较暂未加入构建。
 
-用 [Redocly 构建文档](https://redocly.com/docs/cli/commands/build-docs)可以在浏览器中查看 YAML 已定义的操作、参数和响应示例。生成命令见[扩展计划的验收清单](toplist-api-expansion.md#验收清单)。
+在仓库根目录运行以下命令，用 [Redocly](https://redocly.com/docs/cli/commands/build-docs) 生成可离线打开的 `apps/web/dist/toplist-api.html`。手册和生成的 JSON 均不提交。
+
+```sh
+REDOCLY_TELEMETRY=off pnpm --dir apps/web exec redocly build-docs ../../docs/toplist.openapi.yaml --inlineBundle --output dist/toplist-api.html
+```
 
 | 任务 | 采用方式 | 仍需自己决定或验证 |
 | --- | --- | --- |
@@ -248,7 +270,7 @@ Web 开发依赖包括 Redocly CLI、Ajv 和 ajv-formats。运行 `pnpm nx test 
 
 ### 实现与发现入口
 
-1. 接口与首页共用[参数校验](../apps/web/src/lib/url-params.ts)和[整榜查询](../apps/web/src/lib/toplist-data.ts)。按日期和周期缓存非空历史榜单 6 小时，未命中时查一次整榜，空榜和错误不写缓存。先筛选和分页，再裁剪公开字段。
+1. 接口与首页共用[参数校验](../apps/web/src/lib/url-params.ts)和[整榜查询](../apps/web/src/lib/toplist-data.ts)。按日期和周期缓存非空历史榜单 6 小时，未命中时查一次整榜，空榜和错误不写缓存。语言、筛选、分页和视图都在读取整榜后处理。若缓存行结构改变，需更换缓存版本隔离旧数据。
 2. [API 目录](../apps/web/src/app/.well-known/api-catalog/route.ts)按 [RFC 9727](https://www.rfc-editor.org/rfc/rfc9727.html) 提供 `/.well-known/api-catalog`。GET 返回带 `profile="https://www.rfc-editor.org/info/rfc9727"` 的 `application/linkset+json`。在 `linkset` 数组中分别用 `anchor` 标明两个操作的绝对地址，以 `service-desc` 链接规范、`service-doc` 链接说明页。HEAD 返回指向目录的 `Link` 头且无正文。
 3. 根路径重定向、双语页面和 API 均在原有 `llms.txt` 链接之外提供以下发现入口。榜单页用 `rel="alternate"` 指向主查询第一页，用 `rel="related"` 指向同榜同语言候选。保留多语言和预加载链接。
 
@@ -260,6 +282,8 @@ Link: </openapi.json>; rel="service-desc"; type="application/json"
 [`proxy.ts`](../apps/web/src/proxy.ts) 跳过 API 和带点路径。数据接口由 [Next.js 配置](../apps/web/next.config.ts)设置发现链接。
 
 ### 第二阶段本地验收
+
+本节与下一节记录 Web v81 首版行为。现行分页和筛选规则见[榜单 API 范围设计](#榜单-api-范围设计)。
 
 2026-12-27 北京时间，在隔离的本地 D1 中载入 2026-12-24 日榜的 1,000 条公开记录，另建缺号、缺详情、跨年和空榜样本。未使用生产 D1 绑定。下表正文大小取自 OpenNext 预览，查询次数由同一处理函数在模拟 D1 和缓存中计数。
 
@@ -284,11 +308,15 @@ Link: </openapi.json>; rel="service-desc"; type="application/json"
 
 ### 榜单查询扩展验收
 
-[实施记录](toplist-api-expansion.md#本地实施记录)包含本地 OpenNext、Chromium、规范和兼容性测试结果。[Web v82 发布验收](toplist-api-expansion.md#发布验收)记录了公开域名的复查结果。以上 Web v81 的记录仅对应首版。
+2026-12-27 北京时间 16:39，Web v82（`189e240d-f0bc-42ee-bf11-26a03e34ae86`）接收 100% 流量。线上 `/BUILD_ID` 与构建 `9a7Q5hlCA6Iu4UCOQ6a-h` 一致。只发布 Web，D1 和静态资源绑定保持不变，未修改生产 D1。
 
-### 榜单筛选选项
-
-新增接口的请求、响应和联查示例见[查询筛选选项](toplist-api-expansion.md#查询筛选选项)和[端到端验收样例](toplist-api-expansion.md#端到端验收样例)。
+| 验收范围 | 结果 |
+| --- | --- |
+| 本地回归 | 76 项 Web 测试和 50 次隔离 OpenNext 请求通过。验证了[含逗号标签的候选、筛选及翻页](#筛选与翻页示例)、非法编码、前缀冲突回退和旧参数 400。首页和两条 API 在模拟 D1 中共享一次整榜查询 |
+| 网页比对 | Chromium 中英文默认页截图与改动前逐字节一致。候选、筛选后的 ID、名次和九列资料与 API 一致。线上另以 1440 和 390 像素宽度复验翻页、切换语言和周期、空榜。测试拦截图片及外站请求 |
+| 规范与发现 | 规范测试核对了 17 个参数示例、4 条原始 HTTP 请求和 13 个响应示例。线上目录 GET/HEAD 和发现链接通过，`openapi.json` 和 `llms.txt` 均与构建产物逐字节一致，说明中的 12 个链接均可访问。36 个线上 API 响应通过校验，含 15 个预期的 400 |
+| 线上数据 | 2026-12-24 四个周期各收录 1,000 条。日榜精简条目与发布前逐项一致，完整视图的五个共有字段也一致。中文和英文候选分别有 2,843 和 2,841 个标签 |
+| 逗号边界 | 线上用 `p:Wake Up, Girls!` 与实际候选 `l:汉语` 做[组合查询](https://ehentai-toplist-archive.com/api/v1/toplist?list_date=2026-12-24&period_type=day&locale=zh&gallery_type=Manga,Doujinshi&tag=p%3AWake%20Up%2C%20Girls%21,l%3A%E6%B1%89%E8%AF%AD&tag_mode=or&view=full&limit=70)，三页共 167 条，与整榜筛选结果一致。该日榜没有含英文逗号的候选，线上验证了编码与续页，完整译名命中和残片排除由隔离样本验证 |
 
 ## 第三阶段　提供原生 Markdown 榜单
 
@@ -327,7 +355,9 @@ pnpm nx build web
 git diff --check
 ```
 
-单元测试使用模拟 D1。需要验证 OpenNext 时运行 `pnpm nx preview web`，先检查实际绑定。[Web 开发配置](../apps/web/wrangler.jsonc)启用了远程 D1，预览只做读取，缺号等测试数据放在隔离的本地测试库。发布和 Cloudflare 配置变更按当次任务授权执行，发布后再用公开域名复查。
+单元测试使用模拟 D1。运行 `pnpm nx preview web` 时先检查实际绑定。[Web 开发配置](../apps/web/wrangler.jsonc)启用了远程 D1，预览只做读取。发布和 Cloudflare 配置变更按当次任务授权执行，发布后再用公开域名复查。
+
+验证缺号和含逗号译名时，使用独立配置、本地 D1 和独立持久化目录，通过 OpenNext 的 `preview` 准备静态缓存。跟随 `next` 时只替换为本地预览的协议、主机和端口，保持路径和原始查询串不变。
 
 逐阶段执行以下只读检查。预览期间将 `origin` 改为预览地址。核对响应状态、类型和正文，避免把 HTML 错误页当成成功响应。
 
