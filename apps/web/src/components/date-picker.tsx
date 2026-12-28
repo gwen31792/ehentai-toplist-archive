@@ -57,14 +57,20 @@ export function DatePicker({ dateString, onDateChange, disabled = false }: DateP
       <PopoverTrigger asChild>
         <Button
           variant="outline"
-          className="w-70 justify-start bg-zinc-50 text-left font-normal dark:bg-zinc-800"
+          className="w-70 justify-start bg-zinc-50 text-left font-normal max-sm:w-full max-sm:justify-center max-sm:gap-1.5 max-sm:px-1 dark:bg-zinc-800"
           disabled={disabled}
         >
-          <CalendarIcon className="mr-2 size-4" />
-          {formattedDate}
+          <CalendarIcon className="size-4 sm:mr-2" />
+          <span className="sm:hidden">{format(selectedDate, 'PP', { locale: datePickerLocale })}</span>
+          <span className="max-sm:hidden">{formattedDate}</span>
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-auto bg-zinc-50 p-0 dark:bg-zinc-800" side="bottom" align="start">
+      <PopoverContent
+        className="w-auto bg-zinc-50 p-0 max-md:max-h-(--radix-popover-content-available-height) max-md:overflow-y-auto dark:bg-zinc-800"
+        side="bottom"
+        align="start"
+        collisionPadding={8}
+      >
         <Calendar
           mode="single"
           selected={selectedDate}

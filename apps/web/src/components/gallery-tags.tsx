@@ -1,12 +1,80 @@
+import { useState } from 'react'
+
 import { useTranslations } from 'next-intl'
 
 import { parseTag } from '@/lib/gallery-tags'
 import { prioritizeSelectedTags } from '@/lib/table-tag-selection'
 import { cn } from '@/lib/utils'
 
+import type { TagFilterMode } from '@/lib/table-preferences'
+
 interface GalleryTagsProps {
   tags: string[]
   highlightedTags: Set<string> | null
+}
+
+const mobileTagLimit = 5
+
+// Archive 只在窄屏收起靠后的非命中项，分隔符随标签一起隐藏。桌面仍按原顺序显示完整文本。
+export function ArchiveTags({
+  tags,
+  selectedTags,
+  mode,
+}: {
+  tags: string[]
+  selectedTags: Set<string> | null
+  mode: TagFilterMode
+}) {
+  const t = useTranslations('components.dataTable')
+  const [expanded, setExpanded] = useState(false)
+  const rest = tags.slice(mobileTagLimit)
+  const hiddenCount = selectedTags ? rest.filter(tag => !selectedTags.has(tag)).length : rest.length
+
+  if (!tags.length) return null
+  return (
+    <div className="text-sm break-all whitespace-normal max-md:mt-1 max-md:text-[13px] max-md:leading-5 max-md:break-normal max-md:wrap-anywhere max-md:text-zinc-600 dark:max-md:text-zinc-400">
+      {selectedTags ? (
+        tags.map((tag, index) => {
+          const selected = selectedTags.has(tag)
+          return (
+            <span
+              key={index}
+              className={!expanded && index >= mobileTagLimit && !selected ? 'max-md:hidden' : undefined}
+            >
+              {index > 0 && ', '}
+              {mode === 'or' ? (
+                <span
+                  className={
+                    selected ? 'font-semibold text-zinc-950 dark:text-zinc-50' : 'text-zinc-600 dark:text-zinc-300'
+                  }
+                >
+                  {tag}
+                </span>
+              ) : (
+                tag
+              )}
+            </span>
+          )
+        })
+      ) : (
+        <>
+          {tags.slice(0, mobileTagLimit).join(', ')}
+          {rest.length > 0 && (
+            <span className={expanded ? 'contents' : 'max-md:hidden md:contents'}>{`, ${rest.join(', ')}`}</span>
+          )}
+        </>
+      )}
+      {hiddenCount > 0 && (
+        <button
+          type="button"
+          className="block min-h-8 font-medium text-blue-600 md:hidden dark:text-blue-400"
+          onClick={() => setExpanded(value => !value)}
+        >
+          {expanded ? t('collapseTags') : t('moreTags', { count: hiddenCount })}
+        </button>
+      )}
+    </div>
+  )
 }
 
 function Tag({ namespace, label, highlighted }: { namespace: string; label: string; highlighted: boolean }) {

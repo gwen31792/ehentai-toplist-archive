@@ -105,6 +105,8 @@
       "preservedMissingTags": "当前列表外保留 +{count}",
       "preservedMissingTypes": "当前列表外保留 +{count}",
       "noMatchingTags": "没有匹配的标签",
+      "moreTags": "展开其余 {count} 个标签",
+      "collapseTags": "收起标签",
       "selectAll": "全选",
       "clear": "清空",
       "tagsSelected": "个标签已选择",

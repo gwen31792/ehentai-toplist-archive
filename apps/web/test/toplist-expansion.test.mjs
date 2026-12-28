@@ -1168,6 +1168,32 @@ test('实际表格首屏保留空字段、无链接和缺图行，积分区分 0
   assert.doesNotMatch(empty, /Rows per page|<nav|Go to page/)
 })
 
+test('Archive 窄屏折叠完整标签，OR 和 AND 均保留后排命中项，桌面仍有全部原文', async t => {
+  await createTableRenderer(t)
+  const { ArchiveTags } = await import('../src/components/gallery-tags.tsx')
+  const tags = ['l:中文', 'p:Wake Up, Girls!', 'a:甲', 'g:乙', 'c:丙', 'o:风景', 'o:全彩']
+  const render = (selectedTags, mode) =>
+    renderToStaticMarkup(
+      React.createElement(
+        NextIntlClientProvider,
+        { locale: 'zh', messages: zhMessages, timeZone: 'UTC' },
+        React.createElement(ArchiveTags, { tags, selectedTags, mode }),
+      ),
+    )
+
+  assert.match(render(null, 'or'), /展开其余 2 个标签/)
+  for (const mode of ['or', 'and']) {
+    const html = render(new Set(['o:全彩']), mode)
+    assert.match(html, /展开其余 1 个标签/)
+    const folded = html.match(/<span class="max-md:hidden">.*?<\/span>/g)
+    assert.equal(folded?.length, 1)
+    assert.match(folded[0], /o:风景/)
+    assert.equal(html.includes('font-semibold'), mode === 'or')
+    assert.equal(html.split('<button')[0].replace(/<[^>]+>/g, ''), tags.join(', '))
+    assert.doesNotMatch(render(new Set(['o:风景', 'o:全彩']), mode), /<button/)
+  }
+})
+
 test('五种固定布局只展示当前页，沿用链接校验和打开方式，缺图、缺评分及空榜均可展示', async t => {
   const render = await createTableRenderer(t)
   const data = rows(21)

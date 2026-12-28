@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { useTranslations } from 'next-intl'
 
@@ -32,26 +32,10 @@ interface GalleryLayoutsProps {
   useExhentaiGalleryLinks: boolean
   categoryFilter: CategoryFilter
   highlightedTags: Set<string> | null
+  previewSide: ListPreview['side'] | undefined
 }
 
 type GalleryRow = GalleryProps & { tags: string[]; highlightedTags: Set<string> | null; categoryFilter: CategoryFilter }
-
-const narrowList = '(width < 48rem)'
-const touchOnly = '(pointer: coarse) and (any-hover: none)'
-
-// 纯触屏直接打开画廊，避免轻触聚焦后留下预览。窄屏有鼠标时在标题下方显示。
-function getPreviewSide(): ListPreview['side'] | undefined {
-  if (window.matchMedia(touchOnly).matches) return undefined
-  return window.matchMedia(narrowList).matches ? 'bottom' : 'left'
-}
-
-function subscribeToPreviewMedia(notify: () => void) {
-  const queries = [narrowList, touchOnly].map(query => window.matchMedia(query))
-  for (const query of queries) query.addEventListener('change', notify)
-  return () => {
-    for (const query of queries) query.removeEventListener('change', notify)
-  }
-}
 
 // 仅对停留的预览加载同页前后各一张。跨行、翻页或收起时取消尚未发起的请求。
 export function scheduleAdjacentCovers(
@@ -86,7 +70,7 @@ function ListRow({
   preview,
 }: GalleryRow & { compact: boolean; preview?: ListPreview }) {
   return (
-    <TableRow className="border-zinc-200 hover:bg-zinc-200/60 max-md:grid max-md:grid-cols-[auto_minmax(0,1fr)_108px_minmax(80px,1fr)] max-md:items-center max-md:gap-x-1.5 max-md:gap-y-1 max-md:p-2 dark:border-zinc-700 dark:hover:bg-zinc-800">
+    <TableRow className="border-zinc-200 hover:bg-zinc-200/60 max-md:grid max-md:grid-cols-[auto_minmax(0,1fr)_7rem_minmax(5rem,1fr)] max-md:items-center max-md:gap-x-1.5 max-md:gap-y-1.5 max-md:p-2 dark:border-zinc-700 dark:hover:bg-zinc-800">
       <TableCell className="p-0 text-center max-md:row-start-1 md:border-r md:border-zinc-200 dark:md:border-zinc-700">
         <GalleryRank item={item} />
       </TableCell>
@@ -99,14 +83,14 @@ function ListRow({
         <GalleryCategory
           category={item.gallery_type}
           filter={categoryFilter}
-          className={compact ? 'mx-auto h-[37px] w-[110px]' : 'mx-auto h-[22px] w-[90px]'}
+          className={compact ? 'mx-auto h-[37px] w-[110px]' : 'mx-auto h-[22px] w-[90px] max-md:h-8'}
         />
       </TableCell>
       <TableCell className="p-0 md:border-r md:border-zinc-200 dark:md:border-zinc-700">
         {compact ? (
-          <div className="flex flex-col items-center gap-1.5">
+          <div className="flex flex-col items-center gap-1.5 max-md:gap-0">
             <PublishedTime item={item} />
-            <div className="flex w-27 items-center gap-2.5">
+            <div className="flex w-27 items-center gap-2.5 max-md:w-28 max-md:gap-0">
               <GalleryRating rating={item.rating} />
               <GalleryTorrent item={item} />
             </div>
@@ -114,7 +98,7 @@ function ListRow({
         ) : (
           <div className="flex items-center justify-between gap-1 md:pl-[9px]">
             <PublishedTime item={item} />
-            <span className="grid w-6.5 place-items-center">
+            <span className="grid w-6.5 place-items-center max-md:w-8 max-md:shrink-0">
               <GalleryTorrent item={item} />
             </span>
           </div>
@@ -132,7 +116,7 @@ function ListRow({
           href={href}
           preview={preview}
           titleClassName={cn(
-            'block truncate',
+            'max-md:line-clamp-2 max-md:wrap-anywhere md:block md:truncate',
             compact ? 'mb-[3px] text-base leading-5' : 'text-[13.333px] leading-4.5',
           )}
         >
@@ -220,21 +204,32 @@ function Thumbnail({ item, href, categoryFilter }: GalleryProps & { categoryFilt
       <div className="w-full max-w-[252px]">
         <GalleryCover item={item} href={href} />
       </div>
-      <div className="flex h-[46px] gap-2">
+      {/* 窄卡片按排名与分类、日期与种子、评分与页数分三行，给种子链接单独留出点击区域。 */}
+      <div className="flex h-[46px] gap-2 max-md:grid max-md:h-auto max-md:w-full max-md:grid-cols-[2.875rem_1fr_minmax(2.25rem,1fr)_2rem] max-md:items-center max-md:justify-items-center max-md:gap-0 max-md:py-1">
         <div className="self-center">
           <GalleryRank item={item} />
         </div>
-        <div className="flex flex-col items-center gap-[5px] pt-1">
-          <GalleryCategory category={item.gallery_type} filter={categoryFilter} className="h-5 w-28" />
-          <PublishedTime item={item} />
+        <div className="flex flex-col items-center gap-[5px] pt-1 max-md:contents">
+          <GalleryCategory
+            category={item.gallery_type}
+            filter={categoryFilter}
+            className="h-5 w-28 max-md:col-span-3 max-md:h-8 max-md:w-full"
+          />
+          <span className="max-md:col-span-3 md:contents">
+            <PublishedTime item={item} />
+          </span>
         </div>
-        <div className="flex flex-col gap-[7px] pt-[5px]">
-          <GalleryRating rating={item.rating} />
-          <div className="flex items-center">
-            <span className="w-[65px] text-center">
+        <div className="flex flex-col gap-[7px] pt-[5px] max-md:contents">
+          <div className="max-md:col-span-2 md:contents">
+            <GalleryRating rating={item.rating} small />
+          </div>
+          <div className="flex items-center max-md:contents">
+            <span className="w-[65px] text-center max-md:col-span-2 max-md:w-full">
               <GalleryPages count={item.gallery_length} />
             </span>
-            <GalleryTorrent item={item} />
+            <span className="max-md:col-start-4 max-md:row-start-2 max-md:h-8 md:contents">
+              <GalleryTorrent item={item} />
+            </span>
           </div>
         </div>
       </div>
@@ -249,10 +244,10 @@ export function GalleryLayouts({
   useExhentaiGalleryLinks,
   categoryFilter,
   highlightedTags,
+  previewSide,
 }: GalleryLayoutsProps) {
   const t = useTranslations('components.dataTable')
   const [previewItem, setPreviewItem] = useState<QueryResponseItem | null>(null)
-  const previewSide = useSyncExternalStore(subscribeToPreviewMedia, getPreviewSide, () => 'left' as const)
   const requested = useRef(new Set<string>())
   useEffect(() => {
     if (!previewItem || !previewSide) return
@@ -284,7 +279,7 @@ export function GalleryLayouts({
   return (
     <div className="text-xs text-zinc-700 dark:text-zinc-300">
       {layout === 'Thumbnail' ? (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,262px),1fr))] border-t border-l border-zinc-300 dark:border-zinc-600">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,262px),1fr))] border-t border-l border-zinc-300 max-md:grid-cols-[repeat(auto-fill,minmax(min(100%,9rem),1fr))] dark:border-zinc-600">
           {galleries.map(({ id, item, href }) => (
             <Thumbnail key={id} item={item} href={href} categoryFilter={categoryFilter} />
           ))}

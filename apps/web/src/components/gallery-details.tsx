@@ -80,13 +80,19 @@ export function PublishedTime({ item }: { item: QueryResponseItem }) {
 }
 
 // 未抓到评分与真实零分不同。小数部分按比例填充，悬停时保留原始精度。
-export function GalleryRating({ rating }: { rating: number | null }) {
+export function GalleryRating({ rating, small = false }: { rating: number | null; small?: boolean }) {
   if (rating == null || !Number.isFinite(rating) || rating < 0 || rating > 5) {
-    return <span className="w-20 text-center text-muted-foreground">—</span>
+    return <span className={cn('w-20 text-center text-muted-foreground', small && 'max-md:w-15')}>—</span>
   }
 
   return (
-    <span className="flex w-20 text-zinc-600 dark:text-zinc-300" title={`${rating} / 5`}>
+    <span
+      className={cn(
+        'flex w-20 text-zinc-600 dark:text-zinc-300',
+        small && 'max-md:w-15 max-md:[&_svg]:size-3 max-md:[&>span]:size-3',
+      )}
+      title={`${rating} / 5`}
+    >
       {[0, 1, 2, 3, 4].map(index => {
         const fill = rating - index
         return (
@@ -114,7 +120,7 @@ export function GalleryTorrent({ item }: { item: QueryResponseItem }) {
       target="_blank"
       rel="noopener noreferrer"
       title={t('viewTorrents')}
-      className="text-[#456f58] hover:text-green-800 dark:text-emerald-300 dark:hover:text-emerald-200"
+      className="text-[#456f58] hover:text-green-800 max-md:grid max-md:size-8 max-md:place-items-center dark:text-emerald-300 dark:hover:text-emerald-200"
     >
       <CircleArrowDown className="size-[15px]" />
     </Link>
@@ -136,7 +142,13 @@ export function GalleryUploader({ uploader }: { uploader: string | null }) {
   if (!href) return name
 
   return (
-    <Link href={href} target="_blank" rel="noopener noreferrer" title={name} className="hover:underline">
+    <Link
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={name}
+      className="hover:underline max-md:block max-md:truncate"
+    >
       {name}
     </Link>
   )

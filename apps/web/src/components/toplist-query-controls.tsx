@@ -64,7 +64,12 @@ export function ToplistQueryControls({ selectedDateString, selectedType }: Topli
 
   return (
     <div className="relative flex w-full flex-col items-center">
-      <div className={cn('flex flex-wrap justify-center gap-4 transition-opacity', isPending && 'opacity-75')}>
+      <div
+        className={cn(
+          'flex flex-wrap justify-center gap-4 transition-opacity max-sm:grid max-sm:w-[95%] max-sm:grid-cols-2 max-sm:gap-2',
+          isPending && 'opacity-75',
+        )}
+      >
         <DatePicker
           key={isPending ? 'pending' : 'ready'}
           dateString={currentDateString}

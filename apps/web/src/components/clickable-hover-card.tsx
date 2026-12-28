@@ -9,6 +9,7 @@ interface ClickableHoverCardProps
     Pick<ComponentProps<typeof HoverCardContent>, 'align' | 'side' | 'sideOffset' | 'className'>,
     Pick<ComponentProps<typeof HoverCard>, 'open' | 'onOpenChange' | 'closeDelay'> {
   children: ReactElement
+  disabled?: boolean
   content: ReactNode
   openDelay: number
 }
@@ -16,6 +17,7 @@ interface ClickableHoverCardProps
 // 每张卡片只识别自己的触发元素，点击其他行或按钮时仍允许 Radix 关闭当前卡片。
 export function ClickableHoverCard({
   children,
+  disabled,
   content,
   openDelay,
   closeDelay = 100,
@@ -24,6 +26,7 @@ export function ClickableHoverCard({
   ...contentProps
 }: ClickableHoverCardProps) {
   const triggerRef = useRef<ComponentRef<typeof HoverCardTrigger>>(null)
+  if (disabled) return children
 
   return (
     <HoverCard open={open} onOpenChange={onOpenChange} openDelay={openDelay} closeDelay={closeDelay}>

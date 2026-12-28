@@ -35,7 +35,7 @@ export function VirtualizedFilterList({
     return (
       <div
         ref={parentRef}
-        className="flex max-h-75 min-h-50 items-center justify-center overflow-y-auto rounded-md border border-dashed border-zinc-200 px-4 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400"
+        className="flex max-h-75 min-h-50 items-center justify-center overflow-y-auto rounded-md border border-dashed border-zinc-200 px-4 text-center text-sm text-zinc-500 max-md:min-h-16 dark:border-zinc-700 dark:text-zinc-400"
       >
         {emptyMessage}
       </div>
@@ -43,7 +43,7 @@ export function VirtualizedFilterList({
   }
 
   return (
-    <div ref={parentRef} className="max-h-75 min-h-50 overflow-y-auto">
+    <div ref={parentRef} className="max-h-75 min-h-50 overflow-y-auto max-md:min-h-18">
       <div
         style={{
           height: `${virtualizer.getTotalSize()}px`,
@@ -58,7 +58,7 @@ export function VirtualizedFilterList({
               key={virtualItem.key}
               data-index={virtualItem.index}
               ref={virtualizer.measureElement}
-              className="flex items-center space-x-2 py-1"
+              className="flex items-center space-x-2 py-1 max-md:py-0"
               style={{
                 position: 'absolute',
                 top: 0,
@@ -82,7 +82,7 @@ export function VirtualizedFilterList({
               />
               <label
                 htmlFor={`${idPrefix}-${item}`}
-                className="flex-1 cursor-pointer text-sm font-normal text-zinc-700 dark:text-zinc-300"
+                className="min-w-0 flex-1 cursor-pointer text-sm font-normal wrap-anywhere text-zinc-700 max-md:py-2 dark:text-zinc-300"
               >
                 {item}
               </label>

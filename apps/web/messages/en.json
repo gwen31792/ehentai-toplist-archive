@@ -105,6 +105,8 @@
       "preservedMissingTags": "+{count} preserved outside this list",
       "preservedMissingTypes": "+{count} preserved outside this list",
       "noMatchingTags": "No matching tags",
+      "moreTags": "Show {count} more",
+      "collapseTags": "Show less",
       "selectAll": "All",
       "clear": "Clear",
       "tagsSelected": "tags selected",

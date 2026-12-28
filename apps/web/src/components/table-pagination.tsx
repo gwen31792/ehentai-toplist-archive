@@ -110,7 +110,7 @@ function PageJump({ pageCount, onJump }: { pageCount: number; onJump: (page: num
               value={draft}
               onChange={event => setDraft(event.target.value)}
               className={cn(
-                'h-9 w-17 rounded-md border bg-zinc-50 text-center placeholder:text-muted-foreground focus:outline-none dark:bg-zinc-800',
+                'h-9 w-17 rounded-md border bg-zinc-50 text-center placeholder:text-muted-foreground focus:outline-none max-md:text-base dark:bg-zinc-800',
                 invalid
                   ? 'border-red-700 text-red-700 dark:border-red-400 dark:text-red-400'
                   : 'border-zinc-200 text-foreground focus:border-2 focus:border-primary dark:border-zinc-700 dark:focus:border-primary',

@@ -29,12 +29,21 @@ const tagFilterModes = [
 
 type TagFilterMode = (typeof tagFilterModes)[number]['mode']
 
+// Radix 根据触发按钮的位置选择上下方向，短屏只给候选列表分配面板剩余的高度。
+const panelBounds =
+  'max-md:max-h-(--radix-popover-content-available-height) max-md:overflow-y-auto max-md:overscroll-contain'
+const filterPanel = cn(
+  panelBounds,
+  'w-75 bg-zinc-50 max-md:flex max-md:w-[min(22rem,95vw)] max-md:flex-col max-md:p-3 dark:bg-zinc-800',
+)
+
 interface TableHeaderControlsProps<TData> {
   table: Table<TData>
   layout: TableLayout
   onLayoutChange: (layout: TableLayout) => void
   children?: React.ReactNode
   filtersDisabled: boolean
+  showFilterHints: boolean
   columnVisibility: VisibilityState
   selectedTags: Set<string>
   extractedTags: string[]
@@ -60,12 +69,12 @@ function LayoutSelect({ layout, onChange }: { layout: TableLayout; onChange: (la
       <SelectTrigger
         title={t('layout')}
         className={cn(
-          'w-auto bg-zinc-50 font-medium max-sm:gap-2 sm:min-w-48 sm:pl-4 dark:bg-zinc-800',
+          'w-auto bg-zinc-50 font-medium max-sm:gap-1 sm:min-w-48 sm:pl-4 dark:bg-zinc-800',
           layout === 'Archive' && 'max-sm:col-span-2',
         )}
       >
-        <LayoutTemplate className="size-4" />
-        <span className={cn('sm:mx-3', layout !== 'Archive' && 'max-sm:sr-only')}>{t('layout')}</span>
+        <LayoutTemplate className={cn('size-4', layout === 'Archive' && 'max-[24rem]:hidden')} />
+        <span className="max-sm:sr-only sm:mx-3">{t('layout')}</span>
         <span className="mr-auto text-zinc-500 sm:pr-0.5 dark:text-zinc-400">
           <SelectValue>{layout}</SelectValue>
         </span>
@@ -98,6 +107,7 @@ export function TableHeaderControls<TData>({
   onLayoutChange,
   children,
   filtersDisabled,
+  showFilterHints,
   columnVisibility,
   selectedTags,
   extractedTags,
@@ -178,7 +188,12 @@ export function TableHeaderControls<TData>({
   return (
     <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
       {children}
-      <div className="flex flex-wrap items-center justify-end gap-2 max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:[&>button]:px-2">
+      <div
+        className={cn(
+          'flex flex-wrap items-center justify-end gap-2 max-sm:grid max-sm:w-full max-sm:[&>button]:gap-1.5 max-sm:[&>button]:px-1.5',
+          layout === 'Archive' ? 'max-sm:grid-cols-6' : 'max-sm:grid-cols-2',
+        )}
+      >
         {/* 类型筛选器 */}
         <Popover open={typePopoverOpen} onOpenChange={setTypePopoverOpen}>
           <PopoverTrigger asChild>
@@ -187,18 +202,19 @@ export function TableHeaderControls<TData>({
               disabled={filtersDisabled}
               className={cn(
                 'bg-zinc-50 disabled:opacity-45 dark:bg-zinc-800',
+                layout === 'Archive' && 'max-sm:col-span-3',
                 hasActiveTypeFilter
                   ? 'border-zinc-400 bg-zinc-100 text-zinc-900 shadow-sm hover:bg-zinc-200 dark:border-zinc-500 dark:bg-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-700/80'
                   : null,
               )}
             >
-              <Filter className="mr-2 size-4" />
+              <Filter className="size-4 sm:mr-2" />
               <span className="truncate">{typeFilterButtonLabel}</span>
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="start" className="w-75 bg-zinc-50 dark:bg-zinc-800">
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
+          <PopoverContent align="start" collisionPadding={8} className={filterPanel}>
+            <div className="space-y-2 max-md:contents">
+              <div className="flex items-center justify-between max-md:[&_button]:h-8 max-md:[&_button]:px-2">
                 <h4 className="leading-none font-medium text-zinc-900 dark:text-zinc-100">
                   {t('typeFilter')}
                   <span className="ml-2 text-xs text-zinc-500 dark:text-zinc-400">
@@ -261,18 +277,19 @@ export function TableHeaderControls<TData>({
               disabled={filtersDisabled}
               className={cn(
                 'bg-zinc-50 disabled:opacity-45 dark:bg-zinc-800',
+                layout === 'Archive' && 'max-sm:col-span-3',
                 hasActiveTagFilter
                   ? 'border-zinc-400 bg-zinc-100 text-zinc-900 shadow-sm hover:bg-zinc-200 dark:border-zinc-500 dark:bg-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-700/80'
                   : null,
               )}
             >
-              <Tags className="mr-2 size-4" />
+              <Tags className="size-4 sm:mr-2" />
               <span className="truncate">{tagFilterButtonLabel}</span>
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="start" className="w-75 bg-zinc-50 dark:bg-zinc-800">
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
+          <PopoverContent align="start" collisionPadding={8} className={filterPanel}>
+            <div className="space-y-2 max-md:contents">
+              <div className="flex items-center justify-between max-md:[&_button]:h-8 max-md:[&_button]:px-2">
                 <h4 className="leading-none font-medium text-zinc-900 dark:text-zinc-100">
                   {t('tagFilter')}
                   <span className="ml-2 text-xs text-zinc-500 dark:text-zinc-400">
@@ -318,10 +335,11 @@ export function TableHeaderControls<TData>({
               </div>
 
               {/* 标签匹配模式只影响标签筛选，因此放在标签弹窗内部。 */}
-              <div className="inline-flex rounded-md border border-zinc-200 bg-zinc-50 p-0.5 dark:border-zinc-700 dark:bg-zinc-800">
+              <div className="inline-flex self-start rounded-md border border-zinc-200 bg-zinc-50 p-0.5 dark:border-zinc-700 dark:bg-zinc-800">
                 {tagFilterModes.map(({ mode, label, hint }) => (
                   <ClickableHoverCard
                     key={mode}
+                    disabled={!showFilterHints}
                     openDelay={80}
                     side="bottom"
                     align="start"
@@ -332,7 +350,10 @@ export function TableHeaderControls<TData>({
                     <Button
                       variant={tagFilterMode === mode ? 'default' : 'ghost'}
                       size="sm"
-                      className={cn('h-7 px-2.5 text-xs', tagFilterMode !== mode && 'text-zinc-700 dark:text-zinc-300')}
+                      className={cn(
+                        'h-7 px-2.5 text-xs max-md:h-8',
+                        tagFilterMode !== mode && 'text-zinc-700 dark:text-zinc-300',
+                      )}
                       onClick={() => onTagFilterModeChange(mode)}
                     >
                       {t(label)}
@@ -348,7 +369,7 @@ export function TableHeaderControls<TData>({
                   value={tagSearch}
                   onChange={event => setTagSearch(event.target.value)}
                   placeholder={t('tagSearchPlaceholder')}
-                  className="h-8 w-full rounded-md border border-input bg-zinc-50 pr-8 pl-7 text-xs text-zinc-900 ring-offset-background transition-colors outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-none dark:bg-zinc-800 dark:text-zinc-100 [&::-webkit-search-cancel-button]:appearance-none"
+                  className="h-8 w-full rounded-md border border-input bg-zinc-50 pr-8 pl-7 text-xs text-zinc-900 ring-offset-background transition-colors outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-none max-md:h-9 max-md:text-base dark:bg-zinc-800 dark:text-zinc-100 [&::-webkit-search-cancel-button]:appearance-none"
                 />
                 {tagSearch ? (
                   <Button
@@ -377,8 +398,12 @@ export function TableHeaderControls<TData>({
         {/* 画廊打开方式 */}
         <Popover open={openTargetPopoverOpen} onOpenChange={setOpenTargetPopoverOpen}>
           <PopoverTrigger asChild>
-            <Button variant="outline" title={t('galleryOpenTargetTitle')} className="bg-zinc-50 dark:bg-zinc-800">
-              <ExternalLink className="mr-2 size-4" />
+            <Button
+              variant="outline"
+              title={t('galleryOpenTargetTitle')}
+              className={cn('bg-zinc-50 dark:bg-zinc-800', layout === 'Archive' && 'max-sm:col-span-2')}
+            >
+              <ExternalLink className="size-4 sm:mr-2" />
               <span className="max-sm:sr-only">{t('galleryOpenTarget')}</span>
               <span className="text-zinc-500 sm:ml-1 dark:text-zinc-400">
                 {useExhentaiGalleryLinks ? t('galleryOpenTargetExhentai') : t('galleryOpenTargetEHentai')}
@@ -416,12 +441,16 @@ export function TableHeaderControls<TData>({
         {layout === 'Archive' && (
           <Popover>
             <PopoverTrigger asChild>
-              <Button variant="outline" className="bg-zinc-50 dark:bg-zinc-800">
-                <Settings className="mr-2 size-4" />
+              <Button variant="outline" className="bg-zinc-50 max-sm:col-span-2 dark:bg-zinc-800">
+                <Settings className="size-4 sm:mr-2" />
                 {t('columns')}
               </Button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="w-50 bg-zinc-50 dark:bg-zinc-800">
+            <PopoverContent
+              align="end"
+              collisionPadding={8}
+              className={cn(panelBounds, 'w-50 bg-zinc-50 dark:bg-zinc-800')}
+            >
               <div className="space-y-2">
                 <h4 className="leading-none font-medium text-zinc-900 dark:text-zinc-100">{t('toggleColumns')}</h4>
                 <div className="space-y-2">
@@ -429,7 +458,7 @@ export function TableHeaderControls<TData>({
                     .getAllColumns()
                     .filter(column => column.getCanHide())
                     .map(column => (
-                      <div key={column.id} className="flex items-center space-x-2">
+                      <div key={column.id} className="flex items-center space-x-2 max-md:min-h-8">
                         <Switch
                           id={`col-toggle-${column.id}`}
                           checked={columnVisibility[column.id] ?? true}
@@ -438,7 +467,7 @@ export function TableHeaderControls<TData>({
                         />
                         <label
                           htmlFor={`col-toggle-${column.id}`}
-                          className="cursor-pointer text-sm font-normal text-zinc-700 dark:text-zinc-300"
+                          className="cursor-pointer text-sm font-normal text-zinc-700 max-md:flex-1 max-md:py-1.5 dark:text-zinc-300"
                         >
                           {t(`headers.${column.id}`) || column.id}
                         </label>

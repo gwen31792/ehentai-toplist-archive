@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { useState, useEffect, useMemo, useRef, useCallback, useSyncExternalStore } from 'react'
 
 import Image from 'next/image'
 import Link from 'next/link'
@@ -17,8 +17,9 @@ import {
 import { useLocale, useTranslations } from 'next-intl'
 
 import { ClickableHoverCard } from '@/components/clickable-hover-card'
-import { GalleryCategory } from '@/components/gallery-details'
+import { GalleryCategory, type ListPreview } from '@/components/gallery-details'
 import { GalleryLayouts } from '@/components/gallery-layouts'
+import { ArchiveTags } from '@/components/gallery-tags'
 import { ImageWithSkeleton } from '@/components/image-with-skeleton'
 import { TableHeaderControls } from '@/components/table-header-controls'
 import { TablePagination, TableQuickPagination } from '@/components/table-pagination'
@@ -99,6 +100,32 @@ const PreloadImage = ({ src, width, height }: { src: string; width: number | nul
 
 const columnHelper = createColumnHelper<QueryResponseItem>()
 
+const narrowList = '(width < 48rem)'
+const touchOnly = '(pointer: coarse) and (any-hover: none)'
+
+// 表格和筛选共用一次监听。纯触屏直接响应点击，窄屏有鼠标时将图片预览放在标题下方。
+function getPreviewSide(): ListPreview['side'] | undefined {
+  if (window.matchMedia(touchOnly).matches) return undefined
+  return window.matchMedia(narrowList).matches ? 'bottom' : 'left'
+}
+
+function subscribeToPreviewMedia(notify: () => void) {
+  const queries = [narrowList, touchOnly].map(query => window.matchMedia(query))
+  for (const query of queries) query.addEventListener('change', notify)
+  return () => {
+    for (const query of queries) query.removeEventListener('change', notify)
+  }
+}
+
+// 窄屏下前三行留给排名、名称和标签。隐藏预览列时，左侧的 auto 轨道随内容一起收窄到零。
+const archiveCellClasses: Record<string, string> = {
+  preview_url:
+    'max-md:col-start-1 max-md:row-span-3 max-md:row-start-1 max-md:mr-3 max-md:[&>div]:w-[clamp(4.75rem,24vw,7rem)]',
+  rank: "max-md:col-start-2 max-md:font-medium max-md:text-muted-foreground max-md:tabular-nums max-md:[&>div]:before:content-['#']",
+  gallery_name: 'max-md:col-start-2 max-md:font-semibold max-md:[&_a]:block',
+  tags: 'max-md:col-start-2',
+}
+
 // 只在用户更改筛选时回到第一页，避免恢复本地偏好时覆盖 URL 指定的页码。
 function resetPageOnChange<T>(change: (value: T) => void) {
   return (value: T) => {
@@ -110,6 +137,7 @@ function resetPageOnChange<T>(change: (value: T) => void) {
 export function DataTable({ data, listParams }: DataTableProps) {
   const t = useTranslations('components.dataTable')
   const locale = useLocale()
+  const previewSide = useSyncExternalStore(subscribeToPreviewMedia, getPreviewSide, () => 'left' as const)
   const tableViewportRef = useRef<HTMLDivElement>(null)
   const pageParam = getListPageParam(useSearchParams(), listParams)
   const [quickType, setQuickType] = useState<string | null>(null)
@@ -169,7 +197,7 @@ export function DataTable({ data, listParams }: DataTableProps) {
   const pageIndex = (parsePageInput(pageParam ?? '', Math.ceil(data.length / pageSize)) ?? 1) - 1
 
   const CellWrapper = ({ children }: { children: React.ReactNode }) => (
-    <div className="text-sm break-all whitespace-normal">{children}</div>
+    <div className="text-sm break-all whitespace-normal max-md:break-normal max-md:wrap-anywhere">{children}</div>
   )
 
   const scrollResultsToTop = useCallback(() => {
@@ -248,7 +276,7 @@ export function DataTable({ data, listParams }: DataTableProps) {
           const galleryHref = getGalleryHref(info.row.original, useExhentaiGalleryLinks)
           if (!galleryHref) return <CellWrapper>{info.getValue() || `ID ${info.row.original.gallery_id}`}</CellWrapper>
 
-          if (isPreviewColumnVisible || !canRenderPreview(previewUrl)) {
+          if (isPreviewColumnVisible || !previewSide || !canRenderPreview(previewUrl)) {
             return (
               <CellWrapper>
                 <Link href={galleryHref} target="_blank" rel="noopener noreferrer">
@@ -262,7 +290,7 @@ export function DataTable({ data, listParams }: DataTableProps) {
             <CellWrapper>
               <ClickableHoverCard
                 openDelay={50}
-                side="left"
+                side={previewSide}
                 className="p-1"
                 content={
                   <ImageWithSkeleton
@@ -274,7 +302,12 @@ export function DataTable({ data, listParams }: DataTableProps) {
                 }
               >
                 <div className="w-full">
-                  <Link href={galleryHref} target="_blank" rel="noopener noreferrer" className="block w-full break-all">
+                  <Link
+                    href={galleryHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block w-full md:break-all"
+                  >
                     {info.getValue()}
                   </Link>
                   <PreloadImage src={previewUrl} width={previewWidth} height={previewHeight} />
@@ -298,32 +331,7 @@ export function DataTable({ data, listParams }: DataTableProps) {
       columnHelper.accessor(row => localizedTags(row, locale), {
         id: 'tags',
         header: () => t('headers.tags'),
-        cell: info => {
-          const tags = info.getValue()
-          if (!highlightedTags) {
-            return <CellWrapper>{tags.join(', ')}</CellWrapper>
-          }
-
-          // 部分标签 + 任一匹配时，用轻量文本高亮标出当前行真正命中的筛选标签。
-          return (
-            <CellWrapper>
-              {tags.map((tag, index) => {
-                const isSelected = highlightedTags.has(tag)
-
-                return (
-                  <React.Fragment key={`${tag}-${index}`}>
-                    {index > 0 ? ', ' : null}
-                    {isSelected ? (
-                      <span className="font-semibold text-zinc-950 dark:text-zinc-50">{tag}</span>
-                    ) : (
-                      <span className="text-zinc-600 dark:text-zinc-300">{tag}</span>
-                    )}
-                  </React.Fragment>
-                )
-              })}
-            </CellWrapper>
-          )
-        },
+        cell: info => <ArchiveTags tags={info.getValue()} selectedTags={tags.filter} mode={tagFilterMode} />,
         size: 300,
         filterFn: filterTags,
       }),
@@ -368,7 +376,7 @@ export function DataTable({ data, listParams }: DataTableProps) {
         size: 150,
       }),
     ],
-    [categoryFilter, useExhentaiGalleryLinks, highlightedTags, locale, t],
+    [categoryFilter, useExhentaiGalleryLinks, previewSide, tags.filter, tagFilterMode, locale, t],
   )
 
   // oxlint-disable-next-line react/incompatible-library -- TanStack Table's useReactTable returns stable function references
@@ -421,7 +429,7 @@ export function DataTable({ data, listParams }: DataTableProps) {
       // 图文布局翻页后保留顶部翻页器，Archive 仍定位到表头。
       ref={isArchiveLayout ? undefined : tableViewportRef}
       className={cn(
-        'mx-auto mt-6 w-[95%]',
+        'mx-auto mt-6 w-[95%] max-sm:mt-0',
         !isArchiveLayout && (layout === 'Thumbnail' ? 'max-w-[1356px]' : 'max-w-[1180px]'),
       )}
     >
@@ -430,6 +438,7 @@ export function DataTable({ data, listParams }: DataTableProps) {
         layout={layout}
         onLayoutChange={setLayout}
         filtersDisabled={!hasArchive}
+        showFilterHints={previewSide !== undefined}
         columnVisibility={columnVisibility}
         selectedTags={tags.selected}
         extractedTags={extractedTags}
@@ -455,8 +464,8 @@ export function DataTable({ data, listParams }: DataTableProps) {
 
       {isArchiveLayout ? (
         <div ref={tableViewportRef} className="w-full overflow-x-auto">
-          <Table className="w-full" style={{ tableLayout: 'fixed' }}>
-            <TableHeader>
+          <Table className="w-full max-md:block max-md:border-t" style={{ tableLayout: 'fixed' }}>
+            <TableHeader className="max-md:hidden">
               {table.getHeaderGroups().map(headerGroup => (
                 <TableRow key={headerGroup.id}>
                   {headerGroup.headers.map(header => (
@@ -492,30 +501,42 @@ export function DataTable({ data, listParams }: DataTableProps) {
                 </TableRow>
               ))}
             </TableHeader>
-            <TableBody>
+            <TableBody className="max-md:block">
               {filteredRowCount === 0 ? (
-                <TableRow className="hover:bg-transparent">
+                <TableRow className="hover:bg-transparent max-md:block">
                   <TableCell
                     colSpan={table.getVisibleLeafColumns().length}
-                    className="h-36 text-center text-lg font-medium text-zinc-800 dark:text-zinc-200"
+                    className="h-36 text-center text-lg font-medium text-zinc-800 max-md:grid max-md:place-items-center dark:text-zinc-200"
                   >
                     {emptyMessage}
                   </TableCell>
                 </TableRow>
               ) : (
                 table.getRowModel().rows.map(row => (
-                  <TableRow key={row.id} className="dark:hover:bg-zinc-700">
-                    {row.getVisibleCells().map(cell => (
-                      <TableCell
-                        key={cell.id}
-                        className="py-2 align-top"
-                        style={{
-                          width: cell.column.getSize(),
-                        }}
-                      >
-                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                      </TableCell>
-                    ))}
+                  <TableRow
+                    key={row.id}
+                    className="max-md:grid max-md:grid-cols-[auto_minmax(0,1fr)] max-md:grid-rows-[auto_auto_1fr] max-md:items-start max-md:px-1 max-md:py-3 dark:hover:bg-zinc-700"
+                  >
+                    {row.getVisibleCells().map(cell => {
+                      const primary = archiveCellClasses[cell.column.id]
+                      return (
+                        <TableCell
+                          key={cell.id}
+                          className={cn(
+                            'py-2 align-top max-md:w-auto! max-md:min-w-0 max-md:p-0',
+                            primary ?? 'max-md:order-last max-md:col-span-full max-md:mt-1 max-md:flex max-md:gap-2',
+                          )}
+                          style={{ width: cell.column.getSize() }}
+                        >
+                          {!primary && (
+                            <span className="w-20 shrink-0 text-muted-foreground md:hidden">
+                              {t(`headers.${cell.column.id}`)}
+                            </span>
+                          )}
+                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        </TableCell>
+                      )
+                    })}
                   </TableRow>
                 ))
               )}
@@ -533,6 +554,7 @@ export function DataTable({ data, listParams }: DataTableProps) {
           rows={table.getRowModel().rows}
           categoryFilter={categoryFilter}
           highlightedTags={highlightedTags}
+          previewSide={previewSide}
           useExhentaiGalleryLinks={useExhentaiGalleryLinks}
         />
       )}
