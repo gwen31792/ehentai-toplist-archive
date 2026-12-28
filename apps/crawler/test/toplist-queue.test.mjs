@@ -1254,6 +1254,66 @@ test('HTTP 错误页正文中断也走普通重试', async t => {
   assert.equal(f.run().sequence, 1)
 })
 
+test('省略闭合标签时仍能提取排名、元数据和带实体的属性', () => {
+  const source = html(0, 'day', n => ({ omit: n !== 1, title: 'A &amp; B' }))
+    .replaceAll('</p>', '')
+    .replaceAll('</td>', '')
+    .replace('Author', '张<span>三</span><!-- 忽略 -->')
+  const { toplistItems, galleries } = parseToplistHtml(source, 'day', date)
+  assert.equal(toplistItems[0].rank, 1)
+  assert.equal(toplistItems[0].points, 999)
+  assert.equal(galleries[0].gallery_name, 'A & B')
+  assert.equal(galleries[0].uploader, '张三')
+  assert.equal(galleries[0].published_time, '2026-06-01')
+  assert.equal(galleries[0].gallery_length, 38)
+  assert.equal(galleries[0].torrents_url, 'https://e-hentai.org/gallerytorrents.php?gid=1&t=abcd')
+})
+
+test('预览单元格按嵌套关系定位元数据，取首张图和首个包含 gid 的弹窗', () => {
+  const source = `<table><tr>
+    <td><p>#1</p><p>99</p></td><td></td>
+    <td>
+      <div onclick="other()"></div><img alt="Title 1"><img alt="Extra">
+      <div><div></div></div>
+      <div><section><div><div></div><div></div><div>2026-06-01</div><div>38 pages</div></div></section></div>
+      <span onclick="popup('gid=1&amp;t=abcd')"></span><div onclick="popup('gid=2')"></div>
+    </td>
+    <td><a href="https://e-hentai.org/g/1/abcd/"></a></td>
+  </tr></table>`
+  const { galleries, idConflicts } = parseToplistHtml(source, 'day', date)
+  assert.deepEqual(idConflicts, [])
+  assert.equal(galleries[0].gallery_name, 'Title 1')
+  assert.equal(galleries[0].published_time, '2026-06-01')
+  assert.equal(galleries[0].gallery_length, 38)
+  assert.equal(galleries[0].torrents_url, 'https://e-hentai.org/gallerytorrents.php?gid=1&t=abcd')
+})
+
+test('标签按文档顺序提取，缺少 title 时合并子节点文本', () => {
+  const source = html(0, 'day', n => ({ omit: n !== 1 })).replace(
+    '>Test</div>',
+    '>Test</div><div>Other <span>&amp; more</span></div>',
+  )
+  const { galleries } = parseToplistHtml(source, 'day', date)
+  assert.equal(galleries[0].tags, 'a:test, Other & more')
+})
+
+test('整页查找保留模板中的行，单元格内跳过模板元素但保留字段文本', () => {
+  const row = html(0, 'day', n => ({ omit: n !== 1 }))
+    .replace('<img', '<template><img alt="Placeholder"></template><img')
+    .replace('Author', 'A<template><span>B</span></template>C')
+  const { toplistItems, galleries } = parseToplistHtml(`<template>${row}</template>`, 'day', date)
+  assert.equal(toplistItems.length, 1)
+  assert.equal(galleries[0].gallery_name, 'Title 1')
+  assert.equal(galleries[0].uploader, 'ABC')
+})
+
+test('没有显式 body 的纯文本拒绝页仍按拒绝访问重试', async t => {
+  const f = await fixture(t, () => new Response('Access denied'))
+  await f.consume(undefined, undefined, 'retry')
+  assert.equal(f.run().failure, 'denied')
+  assert.equal(f.count(), 0)
+})
+
 test('有效榜单标题和画廊标题里出现拒绝提示时不误判', async t => {
   const f = await fixture(
     t,

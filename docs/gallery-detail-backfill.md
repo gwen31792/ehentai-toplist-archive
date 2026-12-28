@@ -7,7 +7,7 @@
 [榜单任务](toplist-operations.md)从 HTML 列表页提取排名和画廊资料，分别校验。名次、画廊 ID 和当期积分按归档日和周期保存，不等待详情。
 
 - 新画廊首次入库时，`created_at` 取当天 UTC 日期，`updated_at` 留空。旧记录缺失的创建日期不补写。[首次入库与首次上榜分开统计](../packages/db/sql/check-toplist.sql)。
-- 同一画廊跨榜、跨天或因重试再次出现时，只有 `updated_at IS NULL` 且[合并后的资料有变化](../apps/crawler/src/crawl-toplist.ts#L203)才补写。榜单不改检查日期。
+- 同一画廊跨榜、跨天或因重试再次出现时，只有 `updated_at IS NULL` 且[合并后的资料有变化](../apps/crawler/src/crawl-toplist.ts#L317)才补写。榜单不改检查日期。
 - 补写时跳过缺失字段。仅有日期时保留同一天已知的时分，缺图占位值 `unavailable` 不覆盖有效图片。标签原文和顺序未变时，查不到新译文的标签沿用已有译文。
 
 [历史榜单](../apps/web/src/lib/toplist-data.ts)展示最新画廊资料，[积分只取自对应的排名记录](toplist-operations.md#排名和积分)，历史未知积分留空。若第 2 名缺少画廊资料，页面仍显示第 2 行，以 ID 代替标题，缺链接时只显示文字，缺图时显示占位。资料补齐后，已缓存的榜单要等缓存失效才会更新。若缺的是排名记录，页面从第 1 名直接跳到第 3 名。

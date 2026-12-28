@@ -96,7 +96,7 @@ Web 和 Crawler 从 `@ehentai-toplist-archive/db` 导入数据库表、类型和
 
 ### Crawler：Zod 适合解析外部数据
 
-Crawler 使用 Zod 解析 Cheerio 提取的 HTML 数据，因为：
+Crawler 使用 parse5 解析榜单 HTML，再用 Zod 校验提取的字段。
 - 外部数据格式可能变化，需要严格验证
 - 解析失败应该抛出明确错误，便于调试
 
@@ -156,7 +156,7 @@ Crawler 使用 Zod 解析 Cheerio 提取的 HTML 数据，因为：
 - 修改 `apps/crawler/cloudflare.config.ts` 的 `triggers.scheduled` 时，必须同步修改 `apps/crawler/src/index.ts` 中基于 `controller.cron` 的分发分支，否则对应任务不会入队。
 - 外部请求通过 `FetchProxy` Durable Object 代理，位置偏好为 APAC
 - 榜单 HTTP 错误和 HTTP 200 明确拒绝页共用单页重试，耗尽后记失败并继续下一页。429 和明确临时封禁每次至少冷却一小时，遵守更长的 `Retry-After`，跳页也不跳过冷却。仅 `gdata` 详情任务在 451 + GB trace 时抛出 `AbortCrawlError` 停止本轮
-- 使用 Cheerio 解析 HTML，批量 upsert 到 D1
+- 使用 parse5 解析榜单 HTML，分别校验排名和画廊资料，批量 upsert 到 D1
 
 ## 运行时约束
 

@@ -11,7 +11,7 @@
 - 语言：TypeScript
 - 数据库：Cloudflare D1
 - 国际化：next-intl
-- 爬虫解析：Cheerio
+- 榜单 HTML 解析：parse5
 - Web 部署使用 OpenNext for Cloudflare 和 Wrangler
 - Crawler 开发和部署使用 Cloudflare CLI（`cf`）、Vite 和 `@cloudflare/vite-plugin` v2
 - Cloudflare 服务：D1、KV、Queues、Durable Objects、Cron Triggers

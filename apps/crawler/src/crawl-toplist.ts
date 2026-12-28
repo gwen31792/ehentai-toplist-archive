@@ -1,6 +1,6 @@
 import { galleriesTable, type PeriodType } from '@ehentai-toplist-archive/db'
-import * as cheerio from 'cheerio'
 import { and, inArray, isNull, or, sql } from 'drizzle-orm'
+import { defaultTreeAdapter, type DefaultTreeAdapterTypes as Html, parse } from 'parse5'
 
 import { type DownloadStats, observeDownload } from './download-stats'
 import { parsedGallerySchema, parsedToplistItemSchema } from './schemas'
@@ -60,39 +60,97 @@ function parseTorrentParams(onclick: string | undefined) {
   return { id, token }
 }
 
+// 按文档顺序遍历。每层只记录下一个子节点的位置，避免外部 HTML 过深时递归溢出。
+function* descendants(root: Html.ParentNode | undefined, mode: 'elements' | 'text') {
+  if (!root) return
+  // 沿用原解析行为：整页查找和取文本时进入模板，单元格内查找元素时跳过模板内容。
+  const includeTemplates = root.nodeName === '#document' || mode === 'text'
+  const stack = [{ children: root.childNodes, index: 0, inDiv: false }]
+  while (stack.length) {
+    const parent = stack[stack.length - 1]
+    const node = parent.children[parent.index++]
+    if (!node) {
+      stack.pop()
+      continue
+    }
+    yield { node, inDiv: parent.inDiv }
+    if (!defaultTreeAdapter.isElementNode(node)) continue
+    const children = includeTemplates && 'content' in node ? node.content.childNodes : node.childNodes
+    if (children.length) stack.push({ children, index: 0, inDiv: parent.inDiv || node.tagName === 'div' })
+  }
+}
+
+function elements(root: Html.ParentNode | undefined, tag: string) {
+  const matches: Html.Element[] = []
+  for (const { node } of descendants(root, 'elements')) {
+    if (defaultTreeAdapter.isElementNode(node) && node.tagName === tag) matches.push(node)
+  }
+  return matches
+}
+
+function text(root: Html.Element | undefined) {
+  let value = ''
+  for (const { node } of descendants(root, 'text')) {
+    if (defaultTreeAdapter.isTextNode(node)) value += node.value
+  }
+  return value
+}
+
+function attr(node: Html.Element | undefined, name: string) {
+  return node?.attrs.find(attribute => attribute.name === name)?.value
+}
+
+// 预览单元格中，元数据位于第二个有 div 祖先的 div 下。一次遍历同时取首张图和首个带 gid 的弹窗。
+function previewFields(cell: Html.Element | undefined) {
+  let img: Html.Element | undefined
+  let metadataRoot: Html.Element | undefined
+  let popUp: string | undefined
+  let nestedDivs = 0
+  for (const { node, inDiv } of descendants(cell, 'elements')) {
+    if (!defaultTreeAdapter.isElementNode(node)) continue
+    if (node.tagName === 'img') img ??= node
+    if (node.tagName === 'div' && inDiv) {
+      nestedDivs++
+      if (nestedDivs === 2) metadataRoot = node
+    }
+    const onclick = attr(node, 'onclick')
+    if (onclick?.includes('gid=')) popUp ??= onclick
+  }
+  return { img, popUp, metadata: elements(metadataRoot, 'div') }
+}
+
 // 排名与画廊独立校验，详情链接、标题等缺失不应导致合法排名消失。
 export function parseToplistHtml(
-  data: string | cheerio.CheerioAPI,
+  data: string | Html.Document,
   period_type: PeriodType,
   list_date: string,
 ): CrawlResult {
-  const $ = typeof data === 'string' ? cheerio.load(data) : data
+  const doc = typeof data === 'string' ? parse(data) : data
   const galleries: GalleryItem[] = []
   const toplistItems: ToplistItem[] = []
   const idConflicts: number[] = []
 
-  $('tr').each((_, element) => {
-    const td_array = $(element).children('td')
-    const first = td_array.first().find('p')
-    const rankText = first.first().text().trim()
+  elements(doc, 'tr').forEach(row => {
+    const [ranking, category, preview, details, author] = row.childNodes
+      .filter(defaultTreeAdapter.isElementNode)
+      .filter(node => node.tagName === 'td')
+    const [rankNode, pointsNode] = elements(ranking, 'p')
+    const rankText = text(rankNode).trim()
     if (!rankText.startsWith('#')) return
     const rank = parsePoints(rankText.slice(1))
-    const points = parsePoints(first.eq(1).text())
-    const gallery_type = $(td_array[1]).find('div').first().text().trim() || undefined
-    const gallery_name = $(td_array[2]).find('img').attr('alt') || ''
-    const preview_url = $(td_array[2]).find('img').attr('src')?.trim() || 'unavailable'
-    const $metadata = $(td_array[2]).find('div').find('div').eq(1).find('div')
-    const published_time = $metadata.eq(2).text()
+    const points = parsePoints(text(pointsNode))
+    const gallery_type = text(elements(category, 'div')[0]).trim() || undefined
+    const { img, popUp, metadata } = previewFields(preview)
+    const gallery_name = attr(img, 'alt') || ''
+    const preview_url = attr(img, 'src')?.trim() || 'unavailable'
+    const published_time = text(metadata[2])
     // 缺失的可选字段用 undefined，让 Drizzle 在更新已有画廊时跳过该列。
-    const lengthText = $metadata
-      .eq(3)
-      .text()
+    const lengthText = text(metadata[3])
       .replace(/,/g, '')
       .match(/-?\d+(?:\.\d+)?/)?.[0]
     const gallery_length = lengthText === undefined ? undefined : Number(lengthText)
 
-    const popUp = $(td_array[2]).find('[onclick*="gid="]').first().attr('onclick')
-    const gallery_url = $(td_array[3]).find('a').attr('href')?.trim()
+    const gallery_url = attr(elements(details, 'a')[0], 'href')?.trim()
     const { id: torrentId, token: torrentToken } = parseTorrentParams(popUp)
     const linkedId = parseGalleryId(gallery_url?.match(/^https:\/\/e-hentai\.org\/g\/(\d+)\//)?.[1])
     // 两个来源均有 ID 却不一致时，不能把该行积分错记给任意一方。
@@ -106,17 +164,12 @@ export function parseToplistHtml(
         ? `https://e-hentai.org/gallerytorrents.php?gid=${torrentId}&t=${torrentToken}`
         : undefined
 
-    const $divTags = $(td_array[3]).find('div').eq(1).find('div')
-    const tags = $divTags
-      .toArray()
-      .map(el => {
-        const $tag = $(el)
-        return normalizeToplistTag($tag.attr('title'), $tag.text())
-      })
+    const tags = elements(elements(details, 'div')[1], 'div')
+      .map(el => normalizeToplistTag(attr(el, 'title'), text(el)))
       .filter(Boolean)
       .join(', ')
 
-    const uploader = $(td_array[4]).find('a').text().trim() || undefined
+    const uploader = elements(author, 'a').map(text).join('').trim() || undefined
 
     const item = parsedToplistItemSchema.safeParse({ gallery_id, rank, list_date, period_type, points })
     if (!item.success) return
@@ -184,12 +237,12 @@ async function fetchPage(env: Env, page: Page, stats: DownloadStats): Promise<Fe
   }
   const fetchedAt = Date.now()
   try {
-    const $ = cheerio.load(html)
-    const data = parseToplistHtml($, page.period_type, page.list_date)
+    const doc = parse(html)
+    const data = parseToplistHtml(doc, page.period_type, page.list_date)
     // 只在没有有效排名时检查提示页，避免把标题中的同名词语误判为拒绝访问。
     if (!data.toplistItems.length) {
       const denied = /^(?:access denied|forbidden)\b/i
-      if (['title', 'h1', 'body'].some(selector => denied.test($(selector).first().text().trim()))) {
+      if (['title', 'h1', 'body'].some(tag => denied.test(text(elements(doc, tag)[0]).trim()))) {
         return { failure: 'denied' }
       }
     }
