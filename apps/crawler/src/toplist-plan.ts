@@ -23,8 +23,8 @@ export type Run = typeof toplistCrawlRunsTable.$inferSelect
 export type Page = ReturnType<typeof createPlan>[number]
 export const BACKOFF_SECONDS = [60, 300, 900] as const
 export const REQUEST_GAP_MS = 5000
-export const RETRY_PROOF_URL = 'https://internal/toplist-retry'
 export const retryProofSchema = z.strictObject({ claim_id: z.uuid(), not_before: z.int().positive() })
+export type RetryProof = z.infer<typeof retryProofSchema>
 
 export const pageMessageSchema = z.strictObject({
   version: z.literal(2),

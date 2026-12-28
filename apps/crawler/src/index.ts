@@ -1,3 +1,5 @@
+import { DurableObject } from 'cloudflare:workers'
+
 import {
   CRAWL_TAGS_TRANSLATION_MESSAGE,
   handleTagsTranslationCrawling,
@@ -10,7 +12,7 @@ import {
   BACKOFF_SECONDS,
   LEGACY_TOPLIST_MESSAGE,
   REQUEST_GAP_MS,
-  RETRY_PROOF_URL,
+  type RetryProof,
   retryProofSchema,
   TOPLIST_QUEUE_NAME,
   utcDate,
@@ -143,26 +145,22 @@ function proxyTask(target: URL, method: string) {
 }
 
 // 用于在指定地区（APAC）代理外部请求的 Durable Object
-export class FetchProxy implements DurableObject {
-  private readonly storage: DurableObjectStorage
+export class FetchProxy extends DurableObject<Env> {
   private lastToplistAt?: number
 
-  constructor(state: DurableObjectState) {
-    this.storage = state.storage
+  // 沿用旧回执的存储键和格式，跨版本仍能核对上一次认领的冷却时间。
+  async saveRetryProof(proof: RetryProof) {
+    await this.ctx.storage.put('toplistRetry', retryProofSchema.parse(proof))
   }
 
-  async fetch(request: Request): Promise<Response> {
+  async getRetryProof() {
+    const stored = await this.ctx.storage.get('toplistRetry')
+    return retryProofSchema.safeParse(stored).data
+  }
+
+  override async fetch(request: Request): Promise<Response> {
     let toplist = false
     try {
-      // 仅内部绑定可达。发生 D1 故障时覆盖同一个键，不保存页面、凭据或历史进度。
-      if (request.url === RETRY_PROOF_URL) {
-        if (request.method === 'PUT') {
-          await this.storage.put('toplistRetry', retryProofSchema.parse(await request.json()))
-          return new Response(null, { status: 204 })
-        }
-        if (request.method === 'GET') return Response.json((await this.storage.get('toplistRetry')) ?? null)
-        return new Response(null, { status: 405 })
-      }
       const url = new URL(request.url)
       if (url.origin + url.pathname !== FETCH_PROXY_URL) return new Response(null, { status: 403 })
       const destinations = url.searchParams.getAll('to')
@@ -175,7 +173,7 @@ export class FetchProxy implements DurableObject {
       toplist = task === 'toplist'
       if (task !== 'trace') {
         if (this.lastToplistAt === undefined) {
-          const last = await this.storage.get<number>('lastToplistAt')
+          const last = await this.ctx.storage.get<number>('lastToplistAt')
           this.lastToplistAt ??= last ?? 0
         }
         // 等待期间可能有其他请求先出站，唤醒后需重新核对。
@@ -188,7 +186,7 @@ export class FetchProxy implements DurableObject {
         if (url.searchParams.get('date') !== utcDate()) return new Response(null, { status: 410 })
         // 写入与 fetch 在同一轮发起，避免把一次异步写入的耗时算进间隔。
         this.lastToplistAt = Date.now()
-        recorded = this.storage.put('lastToplistAt', this.lastToplistAt)
+        recorded = this.ctx.storage.put('lastToplistAt', this.lastToplistAt)
       }
       // 不透传内部请求头。仅榜单需要登录 Cookie，详情只保留 JSON 请求体和类型。
       const headers = new Headers()

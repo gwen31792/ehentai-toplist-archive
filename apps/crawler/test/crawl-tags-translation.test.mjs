@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { Cloudflare } from 'cloudflare'
 
-import worker from '../src/index.ts'
+import worker from './worker-fixture.mjs'
 
 const now = Date.UTC(2026, 5, 15, 13, 0, 0, 750)
 const tagDb = { data: [{ namespace: 'artist', data: { one: { name: '一' } } }] }

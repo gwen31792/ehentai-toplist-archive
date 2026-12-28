@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import worker from '../src/index.ts'
 import { handleSyncPreviewAssets, SYNC_PREVIEW_ASSETS_MESSAGE } from '../src/preview-assets.ts'
 import { handleUpdateGallery, UPDATE_GALLERY_MESSAGE } from '../src/update-gallery.ts'
 
 import { setup } from './gallery-fixture.mjs'
+import worker from './worker-fixture.mjs'
 
 const at = (hour, minute = 0, second = 0) => Date.UTC(2026, 5, 15, hour, minute, second)
 

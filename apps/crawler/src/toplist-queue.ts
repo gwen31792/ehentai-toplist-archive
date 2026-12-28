@@ -10,8 +10,6 @@ import {
   type Page,
   pageMessageSchema,
   REQUEST_GAP_MS,
-  RETRY_PROOF_URL,
-  retryProofSchema,
   type Run,
   utcDate,
 } from './toplist-plan'
@@ -139,24 +137,18 @@ function nextRun(run: Run, plan: Page[], outcome: Outcome, attempts: number, sta
 // 只有确定未发请求或已知允许重试时才留回执。代理故障也不能缩短原消息的冷却时间。
 async function rememberRetry(env: Env, claim_id: string, not_before: number) {
   try {
-    const response = await getFetchStub(env).fetch(RETRY_PROOF_URL, {
-      method: 'PUT',
-      body: JSON.stringify({ claim_id, not_before }),
-    })
-    if (response.ok) return
+    await getFetchStub(env).saveRetryProof({ claim_id, not_before })
   } catch {
     // 缺少回执时由重投分支保守停抓。
+    console.error('Toplist retry proof unavailable.')
   }
-  console.error('Toplist retry proof unavailable.')
 }
 
 async function confirmedRetry(env: Env, run: Run) {
   if (!run.claim_id) return
   try {
-    const response = await getFetchStub(env).fetch(RETRY_PROOF_URL)
-    if (!response.ok) return
-    const proof = retryProofSchema.safeParse(await response.json())
-    if (proof.success && proof.data.claim_id === run.claim_id) return proof.data.not_before
+    const proof = await getFetchStub(env).getRetryProof()
+    if (proof?.claim_id === run.claim_id) return proof.not_before
   } catch {
     console.error('Toplist retry proof read failed.')
   }

@@ -11,7 +11,6 @@
 
 ## 待评估的技术方案
 
-- 评估用 Durable Objects RPC 传递[榜单重试回执](../apps/crawler/src/toplist-queue.ts)，保留认领校验、跨日冷却和外部请求代理。
 - 评估用 Playwright 验证 Web 路由、无脚本发现入口、语言切换和分页，保留快速的纯函数和 SQL 测试。
 - 评估用 Cloudflare Vitest 测试接口模拟 Crawler 绑定，保留虚拟时钟、重复投递和写入成功但响应丢失的用例。
 - 评估让[周期选择器](../apps/web/src/components/type-select.tsx)复用共享周期常量，并在编译时检查中英文翻译是否齐全。

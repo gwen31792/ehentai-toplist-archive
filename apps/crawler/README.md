@@ -42,6 +42,8 @@ pnpm --dir apps/crawler exec cf deploy --dry-run
 
 `FETCH_DO` 继续绑定到 `FetchProxy`。原迁移 `0001_add_fetch_proxy` 使用 `new_classes` 创建命名空间，按 [Cloudflare 迁移规则](https://developers.cloudflare.com/cf/wrangler/reference/#convert-durable-object-migrations) 在 `worker.exports` 中声明 `legacy-kv`，沿用该命名空间。
 
+[榜单队列](src/toplist-queue.ts)通过 `FetchProxy` 的 RPC 方法 `saveRetryProof` 和 `getRetryProof` 读写重试回执。存储键 `toplistRetry` 只保存最近一次回执的认领编号和最早请求时间。只有编号与对应的 D1 认领记录一致时才采信回执，跨日后新榜仍须等到冷却结束。外部请求继续走 `FetchProxy.fetch`。
+
 ## 下载统计与告警
 
 部署后在 Workers Logs 搜索 `crawler.download`。[统计代码](src/download-stats.ts)按每次请求单独记录，重试另算。告警只写日志，不截断响应、不触发重试，也不改变现有超时和写入规则。

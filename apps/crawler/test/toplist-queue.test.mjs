@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { parsePoints, parseToplistHtml } from '../src/crawl-toplist.ts'
-import worker, { FetchProxy } from '../src/index.ts'
-import { createPlan, nextSlot, RETRY_PROOF_URL, TOPLIST_QUEUE_NAME } from '../src/toplist-plan.ts'
+import { createPlan, nextSlot, TOPLIST_QUEUE_NAME } from '../src/toplist-plan.ts'
 
 import { setup } from './gallery-fixture.mjs'
+import worker, { FetchProxy } from './worker-fixture.mjs'
 
 const date = '2026-06-15'
 const at = (hour, minute = 0, second = 0) => Date.UTC(2026, 5, 15, hour, minute, second)
@@ -21,6 +21,16 @@ function proxyState() {
       get: async key => data.get(key),
       put: async (key, value) => data.set(key, value),
     },
+  }
+}
+
+// 队列测试可替换外部请求，回执始终经由同一份持久存储，不能依赖实例内存。
+function proxyStub(state, fetch) {
+  const proxy = new FetchProxy(state)
+  return {
+    fetch: fetch ?? ((url, init) => proxy.fetch(new Request(url, init))),
+    saveRetryProof: proof => proxy.saveRetryProof(proof),
+    getRetryProof: () => proxy.getRetryProof(),
   }
 }
 
@@ -64,15 +74,16 @@ async function fixture(t, respond, start = true) {
     batches = [],
     other = []
   const state = proxyState()
-  const { db, env } = setup(t, (url, init) => {
-    if (url === RETRY_PROOF_URL) return new FetchProxy(state).fetch(new Request(url, init))
+  const { db, env } = setup(t)
+  const fetch = (url, init) => {
     const target = new URL(new URL(url).searchParams.get('to'))
     const period = periods[tl.indexOf(Number(target.searchParams.get('tl')))]
     const page = Number(target.searchParams.get('p'))
     const request = { time: Date.now(), url: target.href, page, period, init }
     requests.push(request)
     return respond?.(request, requests.length) ?? new Response(html(page, period))
-  })
+  }
+  env.FETCH_DO.get = () => proxyStub(state, fetch)
   const batch = env.DB.batch
   env.DB.batch = statements => {
     batches.push(statements.map(s => [s.sql, s.params.length]))
@@ -666,6 +677,36 @@ test('异常批量投递也只抓一页，队列丢消息后同日从未完成�
   assert.equal(f.requests.length, 2)
 })
 
+test('FetchProxy RPC 兼容旧回执，重建后仍可读取，非法回执不能覆盖或放行', async () => {
+  const state = proxyState()
+  const proxy = new FetchProxy(state)
+  const previous = { claim_id: crypto.randomUUID(), not_before: at(1, 8) }
+  await state.storage.put('toplistRetry', previous)
+  assert.deepEqual(await proxy.getRetryProof(), previous)
+
+  const current = { claim_id: crypto.randomUUID(), not_before: at(3, 8) }
+  await proxy.saveRetryProof(current)
+  await assert.rejects(proxy.saveRetryProof({ ...current, claim_id: 'invalid' }))
+  await assert.rejects(proxy.saveRetryProof({ ...current, not_before: 0 }))
+  await assert.rejects(proxy.saveRetryProof({ ...current, extra: 'unexpected' }))
+  assert.deepEqual(await new FetchProxy(state).getRetryProof(), current)
+  assert.equal(await new FetchProxy(proxyState()).getRetryProof(), undefined)
+
+  await state.storage.put('toplistRetry', { ...current, not_before: 'invalid' })
+  assert.equal(await proxy.getRetryProof(), undefined)
+})
+
+test('FetchProxy 的旧 HTTP 地址不能再读写回执，也不会向外转发', async t => {
+  const proxy = new FetchProxy(proxyState())
+  const outgoing = t.mock.method(globalThis, 'fetch', async () => new Response('unexpected'))
+  const url = 'https://internal/toplist-retry'
+  const body = JSON.stringify({ claim_id: crypto.randomUUID(), not_before: at(1, 8) })
+  assert.equal((await proxy.fetch(new Request(url, { method: 'PUT', body }))).status, 403)
+  assert.equal((await proxy.fetch(new Request(url))).status, 403)
+  assert.equal(await proxy.getRetryProof(), undefined)
+  assert.equal(outgoing.mock.callCount(), 0)
+})
+
 test('FetchProxy 在等待和出站前拒绝未授权的目标和方法', async t => {
   const state = proxyState()
   const proxy = new FetchProxy(state)
@@ -1173,7 +1214,7 @@ test('代理出站后断开且 D1 写入中断，不能把未知响应当作普�
   const outgoing = t.mock.method(globalThis, 'fetch', async () => {
     throw new Error('network')
   })
-  f.env.FETCH_DO.get = () => ({ fetch: (url, init) => new FetchProxy(f.state).fetch(new Request(url, init)) })
+  f.env.FETCH_DO.get = () => proxyStub(f.state)
   const restore = rejectRunWrites(f)
   await f.consume(undefined, undefined, 'retry')
   restore()
@@ -1231,6 +1272,21 @@ test('限流后全部 D1 写入中断且回执丢失，按 Retry-After 延后，
   assert.equal(f.run().sequence, 1)
   assert.equal(f.requests.length, 1)
   assert.equal(f.deliveries.length, 0)
+})
+
+test('D1 写入中断后，重投时 RPC 读取回执失败则停止本轮，不再访问原站', async t => {
+  const f = await fixture(t, limited)
+  const restore = rejectRunWrites(f)
+  await f.consume(undefined, undefined, 'retry')
+  restore()
+  assert.equal((await f.state.storage.get('toplistRetry')).claim_id, f.run().claim_id)
+  t.mock.method(f.state.storage, 'get', async () => {
+    throw new Error('unavailable')
+  })
+  assert.equal(await f.consume(), 0)
+  assert.equal(f.run().failure, 'unconfirmed_response')
+  assert.equal(f.run().status, 'stopped')
+  assert.equal(f.requests.length, 1)
 })
 
 test('同一消息上次的回执不能放行本次限流，拒绝重复或提前的请求', async t => {

@@ -1,6 +1,8 @@
 import { createDbClient, galleriesTable } from '@ehentai-toplist-archive/db'
 import { sql } from 'drizzle-orm'
 
+import type { FetchProxy } from './index'
+
 export const FETCH_PROXY_URL = 'https://internal/fetch-proxy'
 export const TRACE_URL = 'https://cloudflare.com/cdn-cgi/trace'
 
@@ -43,7 +45,8 @@ export function getFetchStub(env: Env) {
   // 同理，Durable Object Stub 也绑定了创建它的请求上下文。
   // 必须在当前请求的上下文中获取 Stub，而不能复用之前请求创建的 Stub。
   const id = env.FETCH_DO.idFromName('fetch-proxy')
-  return env.FETCH_DO.get(id, { locationHint: 'apac' })
+  // cf 按 Worker 名称绑定时只生成通用命名空间，RPC 签名取自实际导出的类。
+  return env.FETCH_DO.get(id, { locationHint: 'apac' }) as DurableObjectStub<FetchProxy>
 }
 
 export function delay(ms: number): Promise<void> {
