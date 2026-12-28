@@ -4,14 +4,14 @@
 
 **本次审计未发现可确认的 SQL 注入、直接 XSS 或通过公开业务接口越权写库的路径。** 新增标签候选接口存在重复计算。SSH 目录挂载、图片请求策略和 3 条高危依赖公告在更新前已经存在。
 
-**已移除 Web 开发容器的 SSH 目录挂载，已有容器需重建才能生效。** 其余事项仍待处理。以下优先级根据项目实际使用场景给出，与依赖公告的严重程度分开判断。
+**已移除 Web 开发容器的 SSH 目录挂载，已有容器需重建才能生效。** 爬虫已增加下载统计与日志告警，尚未限制读取量。以下优先级根据项目实际使用场景给出，与依赖公告的严重程度分开判断。
 
 ## 新对话接手清单
 
 | 建议优先级 | 事项 | 验收重点 |
 | --- | --- | --- |
 | 高，已修复 | 移除开发容器的 SSH 目录挂载 | 重建后以 `node` 用户运行，不挂载宿主机密钥目录，Git 操作仍可用 |
-| 高 | 限制爬虫下载和解析开销，跟进 Cheerio 间接依赖 | 正常采集结果不变，异常响应按既有规则结束或重试，不写入残缺数据 |
+| 高，已加统计与告警 | 限制爬虫下载和解析开销，跟进 Cheerio 间接依赖 | 正常采集结果不变，异常响应按既有规则结束或重试，不写入残缺数据 |
 | 中 | 收紧 Web 和爬虫图片请求范围 | 默认端口与跳转策略生效，合法封面可用，图片请求不带登录 Cookie |
 | 中 | 复用标签候选集合 | 同榜同语言连续翻页不重复提取整榜标签，不同语言和搜索词的结果正确 |
 | 中 | 隔离开发 D1、导出文件和诊断日志 | 本地默认不写生产库，导出文件不会误提交，日志不含完整来源地址 |
@@ -27,7 +27,7 @@
 | 动态站点地图和爬虫写入 | 站点地图按固定年份集合构造 SQL，日期来自服务端。写入使用 Drizzle 的结构化操作和参数化模板。离线迁移只接受匹配四位年份的本地分区名。 | [站点地图](../apps/web/src/lib/toplist-data.ts#L72) · [榜单写入](../apps/crawler/src/toplist-storage.ts#L125) · [迁移](../packages/db/sql/migrate-toplist.mjs#L10) |
 | 页面与 Markdown | 标题、标签通过 React 文本节点展示。Markdown 转义换行、表格、链接和 HTML 语法，响应类型为 `text/markdown`。未发现直接执行外部 HTML 的路径。 | [标签](../apps/web/src/components/gallery-tags.tsx#L10) · [转义](../apps/web/src/lib/toplist-markdown.ts#L16) · [测试](../apps/web/test/toplist-markdown.test.mjs#L112) |
 | 完整视图、链接和缓存 | JSON 明确选取 5 或 18 个字段，错误响应隐藏内部异常。日期和周期确定整榜缓存键，不混入 Cookie。Markdown 直链禁用存储，协商响应保留 `Vary: Accept`。 | [字段](../apps/web/src/lib/toplist-item.ts#L5) · [链接](../apps/web/src/lib/gallery-url.ts#L21) · [缓存](../apps/web/src/lib/toplist-data.ts#L41) · [协商](../apps/web/src/lib/toplist-negotiation.ts#L82) |
-| 写权限与凭据 | Web 榜单路由只读，爬虫的普通 HTTP 入口返回 403。采集写入由后台任务处理。翻译下载已改为匿名，携带 Cookie 的榜单请求禁用自动跳转。 | [爬虫入口](../apps/crawler/src/index.ts#L20) · [翻译下载](../apps/crawler/src/crawl-tags-translation.ts#L52) · [榜单请求](../apps/crawler/src/crawl-toplist.ts#L156) |
+| 写权限与凭据 | Web 榜单路由只读，爬虫的普通 HTTP 入口返回 403。采集写入由后台任务处理。翻译下载已改为匿名，携带 Cookie 的榜单请求禁用自动跳转。 | [爬虫入口](../apps/crawler/src/index.ts#L20) · [翻译下载](../apps/crawler/src/crawl-tags-translation.ts#L57) · [榜单请求](../apps/crawler/src/crawl-toplist.ts#L165) |
 
 后续若把筛选下推到 D1，仍要绑定参数值，并用固定映射选择列名和排序方向。[D1 参数绑定](https://developers.cloudflare.com/d1/worker-api/prepared-statements/)
 
@@ -43,15 +43,25 @@
 
 ### 2. 限制爬虫下载和解析的开销
 
-[榜单 HTML](../apps/crawler/src/crawl-toplist.ts#L156)、[详情 JSON](../apps/crawler/src/gallery-api.ts#L91) 和[翻译文件](../apps/crawler/src/crawl-tags-translation.ts#L52)设有超时，但未限制实际读取的字节数。[预览图探测](../apps/crawler/src/preview-assets.ts#L95)还缺少独立超时。当前 [image-dimensions 2.5.0](../pnpm-lock.yaml#L5767) 的 `imageDimensionsFromStream` 在识别出尺寸前会不断拼接已读数据。异常响应可能拖慢采集或耗尽内存。同一 Cloudflare Workers 隔离实例中的请求共享 128 MB 内存。[Workers 资源限制](https://developers.cloudflare.com/workers/platform/limits/)
+[榜单 HTML](../apps/crawler/src/crawl-toplist.ts#L165)、[详情 JSON](../apps/crawler/src/gallery-api.ts#L101) 和[翻译文件](../apps/crawler/src/crawl-tags-translation.ts#L57)设有超时，但未限制实际读取的字节数。[预览图探测](../apps/crawler/src/preview-assets.ts#L96)还缺少独立超时。当前 [image-dimensions 2.5.0](../pnpm-lock.yaml#L5767) 的 `imageDimensionsFromStream` 在识别出尺寸前会不断拼接已读数据。异常响应可能拖慢采集或耗尽内存。同一 Cloudflare Workers 隔离实例中的请求共享 128 MB 内存。[Workers 资源限制](https://developers.cloudflare.com/workers/platform/limits/)
 
-按资源类型分别设定读取上限和超时。先统计正常体积并预留余量，读取过程中按实际字节计数，超限就取消流。不要只依赖 `Content-Length`。用本地模拟响应验证无长度头、超限、超时和正常数据，确保失败时不会写入不完整结果。回归时保留[采集与重试规则](toplist-operations.md#缺页与中断)，按[画廊详情抓取与回填](gallery-detail-backfill.md)检查已有资料和检查日期。解析库升级应与这些保护一起推进。
+**当前先观察，不拦截。** 四类请求按实际读取的字节计数，详见[下载统计与告警](../apps/crawler/README.md#下载统计与告警)。2026-12-28 在本地 workerd 用 [v7.30810.1](https://github.com/EhTagTranslation/Database/releases/tag/v7.30810.1) 的 `db.text.json` 验证。原文件 4,299,768 字节，前置 3 MiB JSON 空白后为 7,445,496 字节。放大样本触发一次告警，两个样本与原读取方式返回的 45,284 个键值对逐项一致。空白填充只验证文件大小，未模拟词条数量增长。
+
+| 翻译库本地回放，每组 3 次 | 读取和解析耗时 | 进程内存峰值增量 |
+| --- | ---: | ---: |
+| 原文件，直接调用 `response.json()` | 85–97 ms | 40.6–41.3 MiB |
+| 原文件，开启统计 | 99–106 ms | 39.8–41.1 MiB |
+| 放大样本，开启统计 | 111–124 ms | 52.6–53.2 MiB |
+
+每次启动独立的 workerd 进程，预热后以本地文件模拟下载，运行到翻译键值对生成，不访问 KV。内存增量取处理后的进程峰值 `VmHWM` 减去请求前的 `VmRSS`，包括运行时开销，不能直接与线上单个隔离实例的 128 MB 限制比较。
+
+**待评估。** 收集正常样本并预留增长空间后，再决定各类读取上限和超时。若启用硬上限，超限时取消流并丢弃不完整数据。保留[采集与重试规则](toplist-operations.md#缺页与中断)，按[画廊详情抓取与回填](gallery-detail-backfill.md)检查已有资料和检查日期。解析库升级仍需跟进。
 
 ### 3. 收紧图片出站范围
 
 [Next.js 配置](../apps/web/next.config.ts#L22)将初始远程地址限制在 HTTPS 的 `ehgt.org`，但显式开启了 `dangerouslyAllowLocalIP`，未显式限定端口，沿用默认最多 3 次跳转。该配置早于近期改动。本地安装的 [OpenNext 1.21.0](../pnpm-lock.yaml#L2849) 图片处理器未实现该 IP 开关。检查该包的 `dist/cli/templates/images.js` 可见，`fetchWithRedirects` 在首次校验后不会对跳转目标再次应用域名白名单。实际风险取决于上游是否跳转以及部署环境的网络限制。未证实线上存在可访问内网的 SSRF。[Next.js 图片重定向](https://nextjs.org/docs/app/api-reference/components/image#maximumredirects)
 
-移除允许本地 IP 的设置，在 `remotePatterns` 中用 `port: ''` 限定默认 HTTPS 端口。确认封面不依赖跳转后设置 `maximumRedirects: 0`。若必须跳转，逐跳校验目的地。爬虫的[预览图请求](../apps/crawler/src/preview-assets.ts#L97)也应显式禁止自动跳转，并在[内部代理](../apps/crawler/src/index.ts#L159)按任务限制目标和方法。仅允许榜单任务向固定原站发送 Cookie。[Workers 重定向规则](https://developers.cloudflare.com/workers/runtime-apis/request/)
+移除允许本地 IP 的设置，在 `remotePatterns` 中用 `port: ''` 限定默认 HTTPS 端口。确认封面不依赖跳转后设置 `maximumRedirects: 0`。若必须跳转，逐跳校验目的地。爬虫的[预览图请求](../apps/crawler/src/preview-assets.ts#L102)也应显式禁止自动跳转，并在[内部代理](../apps/crawler/src/index.ts#L159)按任务限制目标和方法。仅允许榜单任务向固定原站发送 Cookie。[Workers 重定向规则](https://developers.cloudflare.com/workers/runtime-apis/request/)
 
 ### 4. 降低新候选接口的重复计算
 
@@ -63,7 +73,7 @@
 
 - [Web](../apps/web/wrangler.jsonc#L18) 与 [Crawler](../apps/crawler/cloudflare.config.ts#L28) 的开发配置连接同一远程 D1。建议默认使用本地或独立测试库，显式选择远程环境。爬虫离线模式只关闭远程绑定，测试仍需模拟网络。[Cloudflare 开发绑定](https://developers.cloudflare.com/workers/local-development/bindings-per-env/)
 - [生成样本的脚本](../apps/web/scripts/generate-mock.sh#L1)先导出完整远程数据库，再筛选少量数据。`dump.sql`、`1.sql`、`2.sql` 均未被 Git 忽略。本次工作树中没有这些导出文件。优先复用已有的内存测试样本，确需导出时使用仓库外的受限临时目录。
-- [预览图错误日志](../apps/crawler/src/preview-assets.ts#L240)会写入完整来源地址及错误消息。建议只记录画廊 ID、状态码和错误类别。核对 KV 写入令牌的权限范围，确认旧 GitHub 令牌是否仍在使用，再清理闲置凭据。[Cloudflare 令牌权限](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)
+- [预览图错误日志](../apps/crawler/src/preview-assets.ts#L252)会写入完整来源地址及错误消息。建议只记录画廊 ID、状态码和错误类别。核对 KV 写入令牌的权限范围，确认旧 GitHub 令牌是否仍在使用，再清理闲置凭据。[Cloudflare 令牌权限](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)
 
 ## 依赖审计
 

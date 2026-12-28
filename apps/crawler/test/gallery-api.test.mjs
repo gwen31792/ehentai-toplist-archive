@@ -29,11 +29,12 @@ function setupApi(t, size, respond = responseFor) {
     callback()
   })
   const log = t.mock.method(console, 'log', () => undefined)
+  const info = t.mock.method(console, 'info', () => undefined)
   const warn = t.mock.method(console, 'warn', () => undefined)
   const insert = db.prepare('INSERT INTO galleries(gallery_id, gallery_url) VALUES(?,?)')
   for (let gid = 1; gid <= size; gid++) insert.run(gid, urlFor(gid) + (gid % 2 ? '/' : ''))
   const row = id => db.prepare('SELECT * FROM galleries WHERE gallery_id=?').get(id)
-  return { db, env, requests, waits, row, log, warn }
+  return { db, env, requests, waits, row, log, info, warn }
 }
 
 test('核对 SQL 区分当日上榜、跨年首次上榜、首次入库以及全库详情候选', async t => {
@@ -145,7 +146,7 @@ test('100 条均无有效详情时只写检查日期，下一轮选中第 101 �
 })
 
 test('重复、缺项、错误 token、空详情、非法数字和图片只写检查日期，不影响有效条目', async t => {
-  const { env, row, log, warn } = setupApi(t, 12, () =>
+  const { env, row, log, info, warn } = setupApi(t, 12, () =>
     Response.json({
       gmetadata: [
         metadata(12, { filecount: 66 }),
@@ -174,7 +175,7 @@ test('重复、缺项、错误 token、空详情、非法数字和图片只写�
   assert.equal(row(12).gallery_length, 66)
   assert.equal(row(99), undefined)
   assert.doesNotMatch(
-    JSON.stringify([...log.mock.calls, ...warn.mock.calls].map(c => c.arguments)),
+    JSON.stringify([...log.mock.calls, ...info.mock.calls, ...warn.mock.calls].map(c => c.arguments)),
     /abc12|key missing|https:/,
   )
 })
@@ -406,6 +407,48 @@ test('超时、HTTP 503、无效 JSON、顶层错误不改日期，下一轮仍�
   await handleUpdateGallery(env)
   assert.equal(requests.length, 8)
   assert.equal(db.prepare("SELECT count(*) AS n FROM galleries WHERE updated_at='2026-06-15'").get().n, 100)
+})
+
+test('详情正文复用缓冲区时跨块解码中文，长度头偏小也会告警并写入完整资料', async t => {
+  const json = JSON.stringify({ gmetadata: [metadata(1, { uploader: '中文' })] })
+  // 让第一个汉字的首字节落在第八个 64 KiB 缓冲区的末尾。
+  const body = ' '.repeat(512 * 1024 - json.indexOf('中') - 1) + json
+  const { env, info, warn, row } = setupApi(t, 1, () => new Response(body, { headers: { 'Content-Length': '1' } }))
+  await handleUpdateGallery(env)
+  assert.equal(row(1).uploader, '中文')
+  assert.equal(warn.mock.callCount(), 1)
+  assert.equal(warn.mock.calls[0].arguments[0].warningBytes, 512 * 1024)
+  assert.equal(info.mock.calls[0].arguments[0].bytesRead, Buffer.byteLength(body))
+  assert.equal(info.mock.calls[0].arguments[0].records, 1)
+})
+
+test('详情流中断只统计已读数据，不泄露内容或写检查日期，下一组独立计数', async t => {
+  const partial = Buffer.from('{"gmetadata":[{"gid":1,"token":"abc1"}')
+  let sent = false
+  const { env, info, row } = setupApi(t, 26, pairs => {
+    if (pairs[0][0] === 26) return responseFor(pairs)
+    return new Response(
+      new ReadableStream({
+        pull(controller) {
+          if (sent) return controller.error(new Error('private connection details'))
+          sent = true
+          controller.enqueue(partial)
+        },
+      }),
+    )
+  })
+  await handleUpdateGallery(env)
+  assert.equal(row(1).updated_at, null)
+  assert.equal(row(25).updated_at, null)
+  assert.equal(row(26).gallery_length, 38)
+  const common = { message: 'crawler.download', resource: 'gdata', status: 200, elapsedMs: 0 }
+  assert.deepEqual(
+    info.mock.calls.map(call => call.arguments),
+    [
+      [{ ...common, bytesRead: partial.length, records: null }],
+      [{ ...common, bytesRead: (await responseFor([[26]]).bytes()).length, records: 1 }],
+    ],
+  )
 })
 
 test('API 端点 404 不能当成单个画廊已下架', async t => {

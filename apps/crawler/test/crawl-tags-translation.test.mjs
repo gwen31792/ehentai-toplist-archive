@@ -25,7 +25,8 @@ function message(body, attempts = 1) {
 function setup(t, respond = () => Response.json(tagDb)) {
   t.mock.timers.enable({ apis: ['Date'], now })
   t.mock.method(console, 'log', () => undefined)
-  t.mock.method(console, 'warn', () => undefined)
+  const info = t.mock.method(console, 'info', () => undefined)
+  const warn = t.mock.method(console, 'warn', () => undefined)
   const errors = t.mock.method(console, 'error', () => undefined)
   const download = t.mock.method(globalThis, 'fetch', respond)
   const read = t.mock.fn(async () => new Map())
@@ -53,7 +54,7 @@ function setup(t, respond = () => Response.json(tagDb)) {
     return task.actions
   }
 
-  return { deliver, download, read, write, accessKV, errors }
+  return { deliver, download, read, write, accessKV, errors, info, warn }
 }
 
 test('匿名获取最新附件，排除 rows 和冲突键，按缩写和原命名空间仅写入变化的译文', async t => {
@@ -95,6 +96,44 @@ test('全部译文未变时不写入 KV', async t => {
   assert.equal(f.errors.mock.callCount(), 0)
 })
 
+test('无长度头的翻译库达到告警线后继续读取，只告警一次，末尾跨数据块的中文仍可写入', async t => {
+  const payload = Buffer.from(JSON.stringify(tagDb))
+  const split = payload.indexOf('一') + 1
+  const padding = 6 * 1024 * 1024
+  const f = setup(
+    t,
+    () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(Buffer.alloc(padding, 32))
+            controller.enqueue(payload.subarray(0, split))
+            controller.enqueue(payload.subarray(split))
+            controller.close()
+          },
+        }),
+      ),
+  )
+  assert.deepEqual(await f.deliver(), ['ack'])
+  assert.equal(f.warn.mock.callCount(), 1)
+  assert.deepEqual(f.warn.mock.calls[0].arguments[0], {
+    message: 'crawler.download.large',
+    resource: 'translation',
+    status: 200,
+    bytesRead: padding,
+    warningBytes: padding,
+  })
+  assert.deepEqual(f.info.mock.calls[0].arguments[0], {
+    message: 'crawler.download',
+    resource: 'translation',
+    status: 200,
+    bytesRead: padding + payload.length,
+    elapsedMs: 0,
+    records: 1,
+  })
+  assert.deepEqual(f.write.mock.calls[0].arguments[1].body, [{ key: 'a:one', value: '一' }])
+})
+
 for (const [header, delaySeconds] of [
   ['600', 600],
   [new Date(now + 900_000).toUTCString(), 900],
@@ -133,6 +172,12 @@ test('下载连接中断时仅重投一次', async t => {
   assert.deepEqual(await f.deliver(), [['retry', { delaySeconds: 300 }]])
   assert.deepEqual(await f.deliver(2), ['ack'])
   assert.equal(f.accessKV.mock.callCount(), 0)
+  assert.equal(f.info.mock.callCount(), 2)
+  for (const call of f.info.mock.calls) {
+    assert.equal(call.arguments[0].status, null)
+    assert.equal(call.arguments[0].records, null)
+    assert.equal(call.arguments[0].bytesRead, 0)
+  }
 })
 
 for (const phase of ['请求', '读取正文']) {

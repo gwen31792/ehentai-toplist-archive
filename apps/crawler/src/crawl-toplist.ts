@@ -2,6 +2,7 @@ import { galleriesTable, type PeriodType } from '@ehentai-toplist-archive/db'
 import * as cheerio from 'cheerio'
 import { and, inArray, isNull, or, sql } from 'drizzle-orm'
 
+import { type DownloadStats, observeDownload } from './download-stats'
 import { parsedGallerySchema, parsedToplistItemSchema } from './schemas'
 import { getTagTranslationMap, translateTagsWithMap } from './tag-translation'
 import { type Page, toplistUrl, utcDate } from './toplist-plan'
@@ -153,7 +154,15 @@ function cooldown(response: Response) {
 }
 
 // 一次调用只取一个原站页面。HTTP 200 也可能是封禁提示。
-export async function crawlToplistPage(env: Env, page: Page): Promise<FetchResult> {
+export function crawlToplistPage(env: Env, page: Page): Promise<FetchResult> {
+  return observeDownload(
+    'toplist',
+    stats => fetchPage(env, page, stats),
+    result => ('data' in result ? result.data.toplistItems.length : null),
+  )
+}
+
+async function fetchPage(env: Env, page: Page, stats: DownloadStats): Promise<FetchResult> {
   const signal = AbortSignal.timeout(30000)
   let html: string
   try {
@@ -163,8 +172,9 @@ export async function crawlToplistPage(env: Env, page: Page): Promise<FetchResul
       signal,
     })
     const { status } = response
+    stats.status = status
     if (status === 429) return { failure: 'http_429', cooldownUntil: cooldown(response) }
-    html = await response.text()
+    html = await stats.readText(response.body)
     if (/This IP address has been temporarily banned/i.test(html)) {
       return { failure: 'temporary_ban', cooldownUntil: cooldown(response) }
     }

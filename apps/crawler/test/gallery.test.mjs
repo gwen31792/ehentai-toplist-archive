@@ -112,6 +112,36 @@ function setupPreview(t, initial, fetch) {
   return { db, env, cached, change }
 }
 
+test('大图探测只计入已读文件头，识别后取消原始流，不多读下一块', async t => {
+  const header = await previewResponse().bytes()
+  const info = t.mock.method(console, 'info', () => undefined)
+  const warn = t.mock.method(console, 'warn', () => undefined)
+  const cancel = t.mock.fn()
+  const pull = t.mock.fn(controller => controller.enqueue(header))
+  const { env, cached } = setupPreview(
+    t,
+    newPreview,
+    () =>
+      new Response(new ReadableStream({ pull, cancel }, { highWaterMark: 0 }), {
+        headers: { 'Content-Length': '10000000' },
+      }),
+  )
+  assert.deepEqual(await syncGalleryPreviewAsset(env, newPreview), { status: 'synced' })
+  assert.equal(pull.mock.callCount(), 1)
+  assert.equal(cancel.mock.callCount(), 1)
+  assert.equal(cached().byte_size, 10000000)
+  assert.equal(cached().width, 200)
+  assert.equal(warn.mock.callCount(), 0)
+  assert.deepEqual(info.mock.calls[0].arguments[0], {
+    message: 'crawler.download',
+    resource: 'preview',
+    status: 200,
+    bytesRead: header.length,
+    elapsedMs: 0,
+    records: 1,
+  })
+})
+
 test('旧任务不请求图片，也不改动新图的尺寸、状态和更新时间', async t => {
   const fetch = t.mock.fn(previewResponse)
   const { env, cached } = setupPreview(t, newPreview, fetch)

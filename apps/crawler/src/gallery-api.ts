@@ -1,3 +1,4 @@
+import { type DownloadStats, observeDownload } from './download-stats'
 import {
   galleryDetailsSchema,
   type GalleryDetails,
@@ -89,7 +90,15 @@ function matchGalleryUpdates(requests: GalleryRequest[], items: unknown[]): Gall
 }
 
 // 仅向固定 API 地址匿名发送画廊标识。请求与读取正文共享超时，禁止自动跟随重定向。
-export async function fetchGalleryUpdates(env: Env, requests: GalleryRequest[]): Promise<GalleryUpdate[]> {
+export function fetchGalleryUpdates(env: Env, requests: GalleryRequest[]): Promise<GalleryUpdate[]> {
+  return observeDownload(
+    'gdata',
+    stats => fetchGroup(env, requests, stats),
+    updates => updates.length,
+  )
+}
+
+async function fetchGroup(env: Env, requests: GalleryRequest[], stats: DownloadStats) {
   const response = await cfFetch(env, GDATA_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -99,6 +108,7 @@ export async function fetchGalleryUpdates(env: Env, requests: GalleryRequest[]):
   })
 
   const status = response.status
+  stats.status = status
   if ([401, 403, 429, 451].includes(status) || (!response.ok && response.headers.has('Retry-After'))) {
     if (status === 451) {
       // 复用原有地区检查，避免将 API 响应正文写入诊断日志。
@@ -109,7 +119,7 @@ export async function fetchGalleryUpdates(env: Env, requests: GalleryRequest[]):
   }
 
   // API 可能给 JSON 标注 text/html，也可能以 HTTP 200 返回封禁提示。
-  const body = await response.text()
+  const body = await stats.readText(response.body)
   if (body.includes('This IP address has been temporarily banned')) {
     throw new TemporaryBanError('Temporary gallery API ban.', { status })
   }

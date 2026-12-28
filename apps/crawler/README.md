@@ -42,6 +42,23 @@ pnpm --dir apps/crawler exec cf deploy --dry-run
 
 `FETCH_DO` 继续绑定到 `FetchProxy`。原迁移 `0001_add_fetch_proxy` 使用 `new_classes` 创建命名空间，按 [Cloudflare 迁移规则](https://developers.cloudflare.com/cf/wrangler/reference/#convert-durable-object-migrations) 在 `worker.exports` 中声明 `legacy-kv`，沿用该命名空间。
 
+## 下载统计与告警
+
+部署后在 Workers Logs 搜索 `crawler.download`。[统计代码](src/download-stats.ts)按每次请求单独记录，重试另算。告警只写日志，不截断响应、不触发重试，也不改变现有超时和写入规则。
+
+| `resource` | 统计单位 | 暂定字节告警线 | `records` |
+| --- | --- | ---: | --- |
+| `toplist` | 一页榜单 HTML | 1 MiB | 解析出的排名数 |
+| `gdata` | 一组画廊详情 | 512 KiB | 匹配且有有效详情的画廊数 |
+| `translation` | 整份翻译库 | 6 MiB | 排除冲突后返回的键值对数 |
+| `preview` | 一次图片尺寸探测 | 256 KiB | 识别成功记 1 |
+
+- 统计时筛选 `message` 等于 `crawler.download` 的记录。每次结束时写一条，`status` 为 HTTP 状态码，未收到响应时为 `null`。失败时 `records` 为 `null`，解析结果为空时为 0。统计发生在写库前。
+- `bytesRead` 是交给解析器的数据块总字节数，读取中断也计入已读部分。图片识别出尺寸即停止，整图的 `Content-Length` 不参与告警。首次达到字节告警线时另写一条 `crawler.download.large`，同一次请求只报一次。
+- `elapsedMs` 从开始请求到解析结束或失败，达到 20 秒时将结束日志标为警告。线上 [Workers 计时器](https://developers.cloudflare.com/workers/runtime-apis/performance/)仅在 I/O 后推进，无法单独测量同步解析的 CPU 耗时。
+
+评估阈值时按资源类型分别查看成功样本的大小和耗时分布，单独检查失败记录。结合 [Memory Usage](https://developers.cloudflare.com/changelog/post/2026-06-30-memory-usage-metrics/) 查看同一时段的实例内存趋势。并发请求共享实例，单个文件的解析峰值需单独复测。
+
 ## 标签翻译同步
 
 [翻译任务](src/crawl-tags-translation.ts)匿名下载 GitHub 最新的 `db.text.json`，请求和读取正文共用 30 秒超时。校验通过后排除 `rows`，跳过缩写后译文冲突的键，只向 KV 写入新增或变化的译文。

@@ -1,6 +1,7 @@
 import { Cloudflare } from 'cloudflare'
 import { z } from 'zod'
 
+import { type DownloadStats, observeDownload } from './download-stats'
 import { tagDbSchema } from './schemas'
 import { NAMESPACE_ABBREVIATIONS } from './utils'
 
@@ -49,7 +50,11 @@ export async function handleTagsTranslationCrawling(env: Env): Promise<void> {
   await saveToCloudflareKV(env, keyValuePairs)
 }
 
-export async function fetchTagsTranslationDb(): Promise<Array<{ key: string; value: string }>> {
+export function fetchTagsTranslationDb(): Promise<Array<{ key: string; value: string }>> {
+  return observeDownload('translation', downloadTranslations, pairs => pairs.length)
+}
+
+async function downloadTranslations(stats: DownloadStats) {
   // GitHub 自动重定向到最新附件。请求和读取正文共用同一个超时，错误响应无需读取正文。
   const signal = AbortSignal.timeout(30_000)
   let response: Response
@@ -60,7 +65,8 @@ export async function fetchTagsTranslationDb(): Promise<Array<{ key: string; val
       redirect: 'follow',
       signal,
     })
-    if (response.ok) json = await response.json()
+    stats.status = response.status
+    if (response.ok) json = await stats.readJson(response.body)
   } catch (error) {
     if (error instanceof SyntaxError) throw new Error('Invalid JSON in db.text.json')
     throw new RetryableTagDownloadError(

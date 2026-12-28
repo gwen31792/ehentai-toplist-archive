@@ -2,6 +2,7 @@ import { galleriesTable, galleryPreviewAssetsTable } from '@ehentai-toplist-arch
 import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm'
 import { imageDimensionsFromStream } from 'image-dimensions'
 
+import { type DownloadStats, observeDownload } from './download-stats'
 import { previewUrlSchema } from './schemas'
 import { cfFetch, galleryBatchDeadline, getDbClient, retryD1Operation } from './utils'
 
@@ -92,9 +93,14 @@ export async function listGalleryPreviewAssetsToSync(
   )
 }
 
-async function fetchPreviewAssetMetadata(env: Env, previewAssetUrl: string): Promise<PreviewAssetMetadata> {
+async function fetchPreviewAssetMetadata(
+  env: Env,
+  previewAssetUrl: string,
+  stats: DownloadStats,
+): Promise<PreviewAssetMetadata> {
   // 预览图资源本身不需要 E-Hentai 登录态，沿用 cfFetch 只控制出站位置，不额外携带 cookie。
   const response = await cfFetch(env, previewAssetUrl, { method: 'GET' })
+  stats.status = response.status
 
   if (!response.ok) {
     throw new Error(`Preview asset request failed: ${response.status} ${response.statusText}`)
@@ -105,7 +111,7 @@ async function fetchPreviewAssetMetadata(env: Env, previewAssetUrl: string): Pro
   }
 
   // image-dimensions 会尽量只读取识别尺寸所需的前段字节，避免把整张预览图加载进内存。
-  const dimensions = await imageDimensionsFromStream(response.body)
+  const dimensions = await imageDimensionsFromStream(stats.previewStream(response.body))
 
   if (!dimensions) {
     throw new Error('Preview asset has unsupported or invalid image data.')
@@ -161,7 +167,11 @@ export async function syncGalleryPreviewAsset(env: Env, input: PreviewAssetInput
 
   if (previewUrl.success) {
     try {
-      metadata = await fetchPreviewAssetMetadata(env, previewUrl.data)
+      metadata = await observeDownload(
+        'preview',
+        stats => fetchPreviewAssetMetadata(env, previewUrl.data, stats),
+        () => 1,
+      )
       result = { status: 'synced' }
     } catch (error) {
       result = { status: 'failed', error: formatPreviewAssetError(error) }

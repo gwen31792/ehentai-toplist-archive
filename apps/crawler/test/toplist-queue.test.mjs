@@ -135,6 +135,27 @@ async function fixture(t, respond, start = true) {
   }
 }
 
+test('榜单下载慢时告警，按实际字节计量，页面仍按原计划写入和调度', async t => {
+  const body = html(0, 'day', () => ({ title: '中文' }))
+  const f = await fixture(t, () => {
+    t.mock.timers.tick(20_000)
+    return new Response(body, { headers: { 'Content-Length': '99999999' } })
+  })
+  await f.consume()
+  assert.equal(f.count(), 50)
+  assert.equal(f.deliveries[0].time, at(1, 12))
+  assert.equal(f.warnings.mock.callCount(), 1)
+  assert.deepEqual(f.warnings.mock.calls[0].arguments[0], {
+    message: 'crawler.download',
+    resource: 'toplist',
+    status: 200,
+    bytesRead: Buffer.byteLength(body),
+    elapsedMs: 20_000,
+    warningMs: 20_000,
+    records: 50,
+  })
+})
+
 test('严格解析整数字符串，缩减深度后逐轮连续编号，时隙不累加耗时', () => {
   for (const [text, value] of [
     ['0', 0],
@@ -724,17 +745,27 @@ test('发布前已入队的第 60 页迟到后仍按原 15 分钟排期推进，
 test('请求和读取正文使用同一个 30 秒超时，超时只重投当前页', async t => {
   const controller = new AbortController()
   const timeout = t.mock.method(AbortSignal, 'timeout', () => controller.signal)
-  const f = await fixture(t, ({ init }) => ({
-    status: 200,
-    ok: true,
-    text: async () => {
-      controller.abort()
-      init.signal.throwIfAborted()
-    },
-  }))
+  // 先交付部分正文，等读取下一块才触发原请求的超时。
+  const f = await fixture(t, ({ init }) => {
+    const body = new ReadableStream({
+      type: 'bytes',
+      start(stream) {
+        stream.enqueue(new TextEncoder().encode('<table>'))
+      },
+      pull() {
+        controller.abort()
+        init.signal.throwIfAborted()
+      },
+    })
+    return new Response(body)
+  })
   await f.consume(undefined, undefined, 'retry')
   assert.equal(timeout.mock.calls[0].arguments[0], 30000)
   assert.equal(f.run().failure, 'timeout')
+  const sample = f.logs.mock.calls.find(call => call.arguments[0].message === 'crawler.download').arguments[0]
+  assert.equal(sample.bytesRead, 7)
+  assert.equal(sample.records, null)
+  assert.equal(f.count(), 0)
   assert.equal(f.deliveries[0].attempts, 2)
   assert.equal(f.deliveries[0].delaySeconds, 60)
 })
