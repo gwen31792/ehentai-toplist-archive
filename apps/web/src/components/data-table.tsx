@@ -25,7 +25,7 @@ import { TablePagination, TableQuickPagination } from '@/components/table-pagina
 import { useTableStore } from '@/components/table-store-provider'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { getFilterOptions, localizedTags } from '@/lib/gallery-tags'
-import { getGalleryHref, validPreviewUrl, validTorrentsUrl } from '@/lib/gallery-url'
+import { canRenderPreview, getGalleryHref, validTorrentsUrl } from '@/lib/gallery-url'
 import { buildColumnFilters, filterTags, filterType } from '@/lib/table-filters'
 import { getListPageParam, type ListParams, parsePageInput, writePage } from '@/lib/table-pagination'
 import { areAllAndOnlyCurrentItemsSelected, getSelectedCurrentItems } from '@/lib/table-tag-selection'
@@ -213,7 +213,7 @@ export function DataTable({ data, listParams }: DataTableProps) {
         header: () => t('headers.preview_url'),
         cell: info => {
           const url = info.getValue()
-          if (!validPreviewUrl(url)) {
+          if (!canRenderPreview(url)) {
             return (
               <CellWrapper>
                 <div className="flex aspect-3/4 w-full items-center justify-center rounded bg-zinc-100 text-xs text-zinc-400 dark:bg-zinc-800">
@@ -248,7 +248,7 @@ export function DataTable({ data, listParams }: DataTableProps) {
           const galleryHref = getGalleryHref(info.row.original, useExhentaiGalleryLinks)
           if (!galleryHref) return <CellWrapper>{info.getValue() || `ID ${info.row.original.gallery_id}`}</CellWrapper>
 
-          if (isPreviewColumnVisible || !validPreviewUrl(previewUrl)) {
+          if (isPreviewColumnVisible || !canRenderPreview(previewUrl)) {
             return (
               <CellWrapper>
                 <Link href={galleryHref} target="_blank" rel="noopener noreferrer">

@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | 高，已修复 | 移除开发容器的 SSH 目录挂载 | 重建后以 `node` 用户运行，不挂载宿主机密钥目录，Git 操作仍可用 |
 | 高，已加统计与告警 | 根据采样结果评估爬虫读取上限和超时 | 正常采集结果不变，异常响应按既有规则结束或重试，不写入残缺数据 |
-| 中 | 收紧 Web 和爬虫图片请求范围 | 默认端口与跳转策略生效，合法封面可用，图片请求不带登录 Cookie |
+| 中，已修复 | 收紧 Web 和爬虫图片请求范围 | 默认端口与跳转策略生效，合法封面可用，图片请求不带登录 Cookie |
 | 中 | 复用标签候选集合 | 同榜同语言连续翻页不重复提取整榜标签，不同语言和搜索词的结果正确 |
 | 中 | 隔离开发 D1、导出文件和诊断日志 | 本地默认不写生产库，导出文件不会误提交，日志不含完整来源地址 |
 | 低 | 核对响应头，明确客户端字段范围，标注外部文本来源 | 检查实际响应、客户端字段集合和机器可读文档 |
@@ -59,11 +59,16 @@
 
 **待评估。** 收集正常样本并预留增长空间后，再决定各类读取上限和超时。若启用硬上限，超限时取消流并丢弃不完整数据。保留[采集与重试规则](toplist-operations.md#缺页与中断)，按[画廊详情抓取与回填](gallery-detail-backfill.md)检查已有资料和检查日期。
 
-### 3. 收紧图片出站范围
+### 3. 收紧图片出站范围（已修复）
 
-[Next.js 配置](../apps/web/next.config.ts#L22)将初始远程地址限制在 HTTPS 的 `ehgt.org`，但显式开启了 `dangerouslyAllowLocalIP`，未显式限定端口，沿用默认最多 3 次跳转。该配置早于近期改动。本地安装的 [OpenNext 1.21.0](../pnpm-lock.yaml#L2849) 图片处理器未实现该 IP 开关。检查该包的 `dist/cli/templates/images.js` 可见，`fetchWithRedirects` 在首次校验后不会对跳转目标再次应用域名白名单。实际风险取决于上游是否跳转以及部署环境的网络限制。未证实线上存在可访问内网的 SSRF。[Next.js 图片重定向](https://nextjs.org/docs/app/api-reference/components/image#maximumredirects)
+Web 和爬虫只向 `https://ehgt.org` 的默认端口请求远程封面，不跟随跳转，不发送登录 Cookie。原先只校验初始地址，跳转后可能访问其他主机。审计未证实线上存在可访问内网的 SSRF。
 
-移除允许本地 IP 的设置，在 `remotePatterns` 中用 `port: ''` 限定默认 HTTPS 端口。确认封面不依赖跳转后设置 `maximumRedirects: 0`。若必须跳转，逐跳校验目的地。爬虫的[预览图请求](../apps/crawler/src/preview-assets.ts#L102)也应显式禁止自动跳转，并在[内部代理](../apps/crawler/src/index.ts#L159)按任务限制目标和方法。仅允许榜单任务向固定原站发送 Cookie。[Workers 重定向规则](https://developers.cloudflare.com/workers/runtime-apis/request/)
+- [Next.js 配置](../apps/web/next.config.ts#L22)已移除本地 IP 放行，设置 `port: ''` 和 [`maximumRedirects: 0`](https://nextjs.org/docs/app/api-reference/components/image#maximumredirects)。[Web Worker](../apps/web/custom-worker.ts)在查缓存前检查图片地址，并拒绝进入 OpenNext 的 `/cdn-cgi/image/` 开发代理。[页面和预加载](../apps/web/src/lib/gallery-url.ts)跳过 [Next.js 会让浏览器直接请求的 SVG](https://nextjs.org/docs/app/api-reference/components/image#dangerouslyallowsvg)，JSON API 保留原始合法链接。
+- [预览图探测](../apps/crawler/src/preview-assets.ts#L102)和[内部代理](../apps/crawler/src/index.ts#L135)均使用 [`redirect: 'manual'`](https://developers.cloudflare.com/workers/runtime-apis/request/#redirect-handling)。代理只允许榜单、预览图和地区检查使用 GET，详情接口使用 POST。仅原站 `/toplist.php` 的 GET 请求可携带 Cookie。图片跳转按探测失败处理。
+
+用匿名 HEAD 检查仓库中的一个封面样本，直接返回 `200 image/webp`。本地 workerd 模拟上游返回 302 时，Web 返回 508，爬虫收到 302，均未请求跳转目标。正常图片第二次请求命中 30 天缓存。
+
+2026-12-28 发布后，Web v86 和爬虫 v108 均接收 100% 流量。线上图片入口对合法封面返回 200，对非默认端口和重复的 `url` 参数返回 400。爬虫脚本与本地构建逐字节一致。只读核对时没有待同步的预览图，未手动触发抓取。
 
 ### 4. 降低新候选接口的重复计算
 

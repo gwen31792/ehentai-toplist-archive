@@ -236,11 +236,35 @@ test('当前图片探测失败时清除旧尺寸并记录失败，换图后可�
   assert.deepEqual(await listGalleryPreviewAssetsToSync(env), [])
 })
 
+test('预览图探测匿名请求一次，遇到跳转按探测失败处理', async t => {
+  const fetch = t.mock.fn(() => Response.redirect('https://example.org/other.webp', 302))
+  const { env, cached } = setupPreview(t, newPreview, fetch)
+  env.IPB_MEMBER_ID = 'test'
+  env.STAR = 'test'
+  const result = await syncGalleryPreviewAsset(env, newPreview)
+  assert.equal(fetch.mock.callCount(), 1)
+  const [url, init] = fetch.mock.calls[0].arguments
+  assert.equal(new URL(url).searchParams.get('to'), newPreview.source_url)
+  assert.equal(init.method, 'GET')
+  assert.equal(init.redirect, 'manual')
+  assert.equal(new Headers(init.headers).has('Cookie'), false)
+  assert.equal(result.status, 'failed')
+  assert.match(result.error, /302/)
+  assert.equal(cached().sync_status, 'failed')
+  assert.equal(cached().width, null)
+})
+
 test('预览图尺寸同步跳过历史外站链接和占位值，不发起请求', async t => {
   const fetch = t.mock.fn()
   const { db, env } = setup(t, fetch)
   const insert = db.prepare('INSERT INTO galleries (gallery_id, preview_url) VALUES (?, ?)')
-  const invalidUrls = ['unavailable', 'https://example.org/a', 'http://ehgt.org/a', ' unavailable ']
+  const invalidUrls = [
+    'unavailable',
+    'https://example.org/a',
+    'http://ehgt.org/a',
+    'https://ehgt.org:8443/a',
+    ' unavailable ',
+  ]
   for (const [index, source_url] of invalidUrls.entries()) {
     const gallery_id = index + 1
     insert.run(gallery_id, source_url)

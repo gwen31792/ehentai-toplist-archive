@@ -98,11 +98,12 @@ async function fetchPreviewAssetMetadata(
   previewAssetUrl: string,
   stats: DownloadStats,
 ): Promise<PreviewAssetMetadata> {
-  // 预览图资源本身不需要 E-Hentai 登录态，沿用 cfFetch 只控制出站位置，不额外携带 cookie。
-  const response = await cfFetch(env, previewAssetUrl, { method: 'GET' })
+  // 只匿名探测已校验的原图，代理返回的跳转也按失败处理。
+  const response = await cfFetch(env, previewAssetUrl, { method: 'GET', redirect: 'manual' })
   stats.status = response.status
 
   if (!response.ok) {
+    await response.body?.cancel()
     throw new Error(`Preview asset request failed: ${response.status} ${response.statusText}`)
   }
 

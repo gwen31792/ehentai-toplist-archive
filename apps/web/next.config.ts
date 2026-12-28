@@ -20,11 +20,13 @@ const nextConfig: NextConfig = {
     staleTimes: { dynamic: 5 * 60 },
   },
   images: {
-    dangerouslyAllowLocalIP: true,
+    // 跳转目标不会重新匹配 remotePatterns，封面必须由允许的地址直接返回。
+    maximumRedirects: 0,
     remotePatterns: [
       {
         protocol: 'https',
         hostname: 'ehgt.org',
+        port: '',
       },
     ],
   },

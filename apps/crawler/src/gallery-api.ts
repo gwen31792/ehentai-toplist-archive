@@ -10,7 +10,7 @@ import { AbortCrawlError, TemporaryBanError } from './types'
 import { cfFetch, logCloudflareExecutionInfo, NAMESPACE_ABBREVIATIONS } from './utils'
 
 export const GDATA_BATCH_SIZE = 25
-const GDATA_URL = 'https://api.e-hentai.org/api.php'
+export const GDATA_URL = 'https://api.e-hentai.org/api.php'
 const NAMESPACE_ORDER = [
   'language',
   'parody',

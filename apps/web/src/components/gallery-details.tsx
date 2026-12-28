@@ -7,7 +7,7 @@ import { useTranslations } from 'next-intl'
 
 import { ClickableHoverCard } from '@/components/clickable-hover-card'
 import { COVER_SIZES, ImageWithSkeleton } from '@/components/image-with-skeleton'
-import { getUploader, validPreviewUrl, validTorrentsUrl } from '@/lib/gallery-url'
+import { canRenderPreview, getUploader, validTorrentsUrl } from '@/lib/gallery-url'
 import { cn } from '@/lib/utils'
 
 import type { QueryResponseItem } from '@/lib/types'
@@ -192,7 +192,7 @@ export function GalleryTitle({
       {content}
     </Link>
   )
-  if (!preview || !validPreviewUrl(item.preview_url)) return link
+  if (!preview || !canRenderPreview(item.preview_url)) return link
 
   // 连同 Radix 的定位容器一起穿透鼠标。跨行时不保留上一张图的退出动画。
   return (
@@ -232,7 +232,7 @@ export function GalleryCover({ item, href }: GalleryProps) {
   const title = item.gallery_name || `ID ${item.gallery_id}`
   const cover = (
     <div title={title} className="overflow-hidden rounded-[5px] border border-zinc-300 dark:border-zinc-600">
-      {validPreviewUrl(item.preview_url) ? (
+      {canRenderPreview(item.preview_url) ? (
         <ImageWithSkeleton
           src={item.preview_url}
           alt={title}

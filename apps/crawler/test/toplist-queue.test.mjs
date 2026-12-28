@@ -666,6 +666,79 @@ test('异常批量投递也只抓一页，队列丢消息后同日从未完成�
   assert.equal(f.requests.length, 2)
 })
 
+test('FetchProxy 在等待和出站前拒绝未授权的目标和方法', async t => {
+  const state = proxyState()
+  const proxy = new FetchProxy(state)
+  const outgoing = t.mock.method(globalThis, 'fetch', async () => new Response('unexpected'))
+  const read = t.mock.method(state.storage, 'get')
+  for (const [target, method = 'GET'] of [
+    ['invalid'],
+    ['https://example.org/a'],
+    ['http://ehgt.org/a'],
+    ['https://ehgt.org:8443/a'],
+    ['https://ehgt.org.example.org/a'],
+    ['https://user@ehgt.org/a'],
+    ['https://ehgt.org/a', 'POST'],
+    ['http://e-hentai.org/toplist.php'],
+    ['https://e-hentai.org:8443/toplist.php'],
+    ['https://e-hentai.org/g/1/token/'],
+    ['https://e-hentai.org/toplist.php', 'POST'],
+    ['https://api.e-hentai.org/api.php'],
+    ['https://api.e-hentai.org/other', 'POST'],
+    ['https://api.e-hentai.org:8443/api.php', 'POST'],
+    ['https://cloudflare.com/cdn-cgi/trace', 'POST'],
+    ['https://cloudflare.com/other'],
+  ]) {
+    const url = new URL('https://internal/fetch-proxy')
+    url.searchParams.set('to', target)
+    url.searchParams.set('date', new Date().toISOString().slice(0, 10))
+    const response = await proxy.fetch(new Request(url, { method }))
+    assert.ok(response.status === 400 || response.status === 403, method + ' ' + target)
+  }
+  assert.equal(outgoing.mock.callCount(), 0)
+  assert.equal(read.mock.callCount(), 0)
+})
+
+test('FetchProxy 强制手动处理跳转，仅榜单携带 Cookie，匿名详情保留 JSON 正文', async t => {
+  const proxy = new FetchProxy(proxyState())
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    requests.push(new Request(input, init))
+    return Response.redirect('https://example.org/other', 302)
+  })
+  const body = JSON.stringify({ method: 'gdata', gidlist: [[1, 'token']] })
+  for (const [target, method, payload] of [
+    ['https://ehgt.org:443/w/cover.webp', 'GET'],
+    ['https://api.e-hentai.org/api.php', 'POST', body],
+    ['https://cloudflare.com/cdn-cgi/trace', 'GET'],
+    ['https://e-hentai.org/toplist.php?tl=15&p=2', 'GET'],
+  ]) {
+    const url = new URL('https://internal/fetch-proxy')
+    url.searchParams.set('to', target)
+    url.searchParams.set('date', new Date().toISOString().slice(0, 10))
+    const response = await proxy.fetch(
+      new Request(url, {
+        method,
+        headers: { 'Cookie': 'star=test', 'Authorization': 'Bearer test', 'Content-Type': 'application/json' },
+        body: payload,
+        redirect: 'follow',
+      }),
+    )
+    assert.equal(response.status, 302)
+    const request = requests.at(-1)
+    assert.equal(request.url, new URL(target).href)
+    assert.equal(request.method, method)
+    assert.equal(request.redirect, 'manual')
+    assert.equal(request.headers.get('Cookie'), target.startsWith('https://e-hentai.org/') ? 'star=test' : null)
+    assert.equal(request.headers.has('Authorization'), false)
+    if (payload) {
+      assert.equal(request.headers.get('Content-Type'), 'application/json')
+      assert.equal(await request.text(), payload)
+    }
+  }
+  assert.equal(requests.length, 4)
+})
+
 test('FetchProxy 把客户端取消传给出站请求和正文读取', async t => {
   const controller = new AbortController()
   const proxy = new FetchProxy(proxyState())
@@ -780,11 +853,14 @@ test('代理只延后紧随榜单的补全请求，避免两个队列同时出�
     callback()
   })
   t.mock.method(globalThis, 'fetch', async () => new Response('ok'))
-  const send = target =>
-    proxy.fetch(new Request('https://internal/fetch-proxy?date=' + date + '&to=' + encodeURIComponent(target)))
+  const send = (target, method = 'GET') =>
+    proxy.fetch(
+      new Request('https://internal/fetch-proxy?date=' + date + '&to=' + encodeURIComponent(target), { method }),
+    )
   await send('https://e-hentai.org/toplist.php?tl=15')
   t.mock.timers.tick(1250)
-  await send('https://api.e-hentai.org/api.php')
+  assert.equal((await send('https://api.e-hentai.org/api.php', 'POST')).status, 200)
+  assert.deepEqual(waits, [3750])
   await send('https://ehgt.org/image.webp')
   assert.deepEqual(waits, [3750])
 })

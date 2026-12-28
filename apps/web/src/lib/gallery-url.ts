@@ -34,7 +34,12 @@ export function getGalleryHref(
 export function validPreviewUrl(value: string | null): value is string {
   if (!value) return false
   const url = URL.parse(value)
-  return url?.origin === 'https://ehgt.org' && !url.username && !url.password
+  return url?.protocol === 'https:' && url.origin === 'https://ehgt.org' && !url.username && !url.password
+}
+
+// next/image 会直出问号前以 .svg 结尾的地址，绕过代理的跳转限制。只在渲染和预加载时跳过。
+export function canRenderPreview(value: string | null): value is string {
+  return validPreviewUrl(value) && !value.split('?', 1)[0].endsWith('.svg')
 }
 
 export function validTorrentsUrl(value: string | null, id: number): value is string {

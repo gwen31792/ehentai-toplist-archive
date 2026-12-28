@@ -1,6 +1,9 @@
 import { createDbClient, galleriesTable } from '@ehentai-toplist-archive/db'
 import { sql } from 'drizzle-orm'
 
+export const FETCH_PROXY_URL = 'https://internal/fetch-proxy'
+export const TRACE_URL = 'https://cloudflare.com/cdn-cgi/trace'
+
 export const NAMESPACE_ABBREVIATIONS: Record<string, string> = {
   artist: 'a',
   character: 'c',
@@ -58,8 +61,9 @@ export async function logCloudflareExecutionInfo(env: Env, response: Response): 
   // 只需要地区来判定是否停止，避免将请求地址、响应正文和 trace 中的 IP 写入日志。
   let traceInfo: Record<string, string> | null = null
   try {
-    const traceResponse = await cfFetch(env, 'https://cloudflare.com/cdn-cgi/trace', {
+    const traceResponse = await cfFetch(env, TRACE_URL, {
       method: 'GET',
+      redirect: 'manual',
       signal: AbortSignal.timeout(30000),
     })
     if (traceResponse.ok) {
@@ -76,7 +80,7 @@ export async function logCloudflareExecutionInfo(env: Env, response: Response): 
 // 使用 Durable Object 代理发起外部请求，强制从 APAC 机房出站，减少 451 触发概率。
 export async function cfFetch(env: Env, url: string, init?: RequestInit, listDate?: string): Promise<Response> {
   const stub = getFetchStub(env)
-  const proxyUrl = new URL('https://internal/fetch-proxy')
+  const proxyUrl = new URL(FETCH_PROXY_URL)
   proxyUrl.searchParams.set('to', url)
   // 归档日期只在代理内部使用，不加入原站请求。
   if (listDate) proxyUrl.searchParams.set('date', listDate)

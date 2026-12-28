@@ -1088,7 +1088,24 @@ test('预览停留 100 毫秒才低优先级加载本页相邻封面，离开取
   data[6].preview_url = data[4].preview_url
   hover(2)
   t.mock.timers.tick(100)
+  data[2].preview_url = 'https://ehgt.org/cover.svg?version=1'
+  hover(2)
+  t.mock.timers.tick(100)
   assert.equal(images.length, 2)
+})
+
+test('封面和隐藏列预加载只输出代理地址，跳过 Next 会直连的 SVG，API 保留原始链接', async t => {
+  const render = await createTableRenderer(t)
+  const data = rows(3)
+  data[0].preview_url = 'https://ehgt.org/cover.svg?version=1'
+  data[1].preview_url = 'https://ehgt.org/cover.webp#cover.svg'
+  assert.equal(fullItem(data[0], [], []).preview_url, data[0].preview_url)
+  for (const preferences of [{}, { columnVisibility: { preview_url: false } }, { layout: 'Thumbnail' }]) {
+    const html = render(data, 10, 'en', preferences)
+    assert.equal((html.match(/<img /g) ?? []).length, 1)
+    assert.match(html, /<img [^>]*src="\/_next\/image\?url=https%3A%2F%2Fehgt.org%2F3.webp/)
+    assert.doesNotMatch(html, /cover\.svg/)
+  }
 })
 
 test('列表浮层显示完整元数据，保留真实零分和日期精度，分类不抢占点击', async t => {

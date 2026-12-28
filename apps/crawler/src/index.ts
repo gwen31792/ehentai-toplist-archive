@@ -3,7 +3,9 @@ import {
   handleTagsTranslationCrawling,
   RetryableTagDownloadError,
 } from './crawl-tags-translation'
+import { GDATA_URL } from './gallery-api'
 import { handleSyncPreviewAssets, SYNC_PREVIEW_ASSETS_MESSAGE } from './preview-assets'
+import { previewUrlSchema } from './schemas'
 import {
   BACKOFF_SECONDS,
   LEGACY_TOPLIST_MESSAGE,
@@ -15,7 +17,7 @@ import {
 } from './toplist-plan'
 import { consumeToplistPage, startToplistPlan } from './toplist-queue'
 import { UPDATE_GALLERY_MESSAGE, handleUpdateGallery } from './update-gallery'
-import { delay, galleryBatchDeadline } from './utils'
+import { delay, FETCH_PROXY_URL, galleryBatchDeadline, TRACE_URL } from './utils'
 
 export default {
   async fetch(): Promise<Response> {
@@ -130,6 +132,16 @@ export default {
   },
 } satisfies ExportedHandler<Env>
 
+// 按实际出站地址和方法识别任务，不允许代理转发其他请求。默认 HTTPS 端口解析后为空。
+function proxyTask(target: URL, method: string) {
+  if (target.protocol !== 'https:' || target.port || target.username || target.password) return null
+  if (method === 'POST' && target.href === GDATA_URL) return 'gdata'
+  if (method !== 'GET') return null
+  if (target.href === TRACE_URL) return 'trace'
+  if (target.hostname === 'e-hentai.org' && target.pathname === '/toplist.php') return 'toplist'
+  return previewUrlSchema.safeParse(target.href).success ? 'preview' : null
+}
+
 // 用于在指定地区（APAC）代理外部请求的 Durable Object
 export class FetchProxy implements DurableObject {
   private readonly storage: DurableObjectStorage
@@ -148,18 +160,20 @@ export class FetchProxy implements DurableObject {
           await this.storage.put('toplistRetry', retryProofSchema.parse(await request.json()))
           return new Response(null, { status: 204 })
         }
-        return Response.json((await this.storage.get('toplistRetry')) ?? null)
+        if (request.method === 'GET') return Response.json((await this.storage.get('toplistRetry')) ?? null)
+        return new Response(null, { status: 405 })
       }
       const url = new URL(request.url)
-      const to = url.searchParams.get('to')
-      if (!to) {
-        return Response.json({ error: 'Missing query param "to"' }, { status: 400 })
-      }
+      if (url.origin + url.pathname !== FETCH_PROXY_URL) return new Response(null, { status: 403 })
+      const destinations = url.searchParams.getAll('to')
+      const target = destinations.length === 1 ? URL.parse(destinations[0]) : null
+      if (!target) return Response.json({ error: 'Invalid query param "to"' }, { status: 400 })
+      const task = proxyTask(target, request.method)
+      if (!task) return new Response(null, { status: 403 })
 
       // 消息抵达代理时可能已经跨日或距离上一页不足 5 秒，在真正出站前再核对一次。
-      const target = new URL(to)
-      toplist = target.hostname === 'e-hentai.org' && target.pathname === '/toplist.php'
-      if (toplist || target.hostname === 'api.e-hentai.org' || target.hostname === 'ehgt.org') {
+      toplist = task === 'toplist'
+      if (task !== 'trace') {
         if (this.lastToplistAt === undefined) {
           const last = await this.storage.get<number>('lastToplistAt')
           this.lastToplistAt ??= last ?? 0
@@ -176,12 +190,18 @@ export class FetchProxy implements DurableObject {
         this.lastToplistAt = Date.now()
         recorded = this.storage.put('lastToplistAt', this.lastToplistAt)
       }
+      // 不透传内部请求头。仅榜单需要登录 Cookie，详情只保留 JSON 请求体和类型。
+      const headers = new Headers()
+      const cookie = request.headers.get('Cookie')
+      if (toplist && cookie) headers.set('Cookie', cookie)
+      if (task === 'gdata') headers.set('Content-Type', 'application/json')
+      const forwardReq = new Request(target.href, request)
       // 显式传递取消信号，代理也独立限制榜单请求和响应流的生命周期。
-      const forwardReq = new Request(to, request)
       const signal = toplist ? AbortSignal.any([request.signal, AbortSignal.timeout(30000)]) : request.signal
       const outgoing = fetch(forwardReq, {
+        headers,
         signal,
-        redirect: toplist ? 'manual' : forwardReq.redirect,
+        redirect: 'manual',
         cf: { cacheTtl: 0, cacheEverything: false },
       })
       const [resp] = await Promise.all([outgoing, recorded])

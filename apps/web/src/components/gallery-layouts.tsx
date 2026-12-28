@@ -19,7 +19,7 @@ import {
 import { CompactTags, ExtendedTags } from '@/components/gallery-tags'
 import { preloadCover } from '@/components/image-with-skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { getGalleryHref, validGalleryUrl, validPreviewUrl } from '@/lib/gallery-url'
+import { canRenderPreview, getGalleryHref, validGalleryUrl } from '@/lib/gallery-url'
 import { cn } from '@/lib/utils'
 
 import type { TableLayout } from '@/lib/table-preferences'
@@ -67,7 +67,7 @@ export function scheduleAdjacentCovers(
       const item = row?.original
       if (!item || !validGalleryUrl(item.gallery_url, item.gallery_id)) continue
       const url = item.preview_url
-      if (!validPreviewUrl(url) || requested.has(url)) continue
+      if (!canRenderPreview(url) || requested.has(url)) continue
       requested.add(url)
       preloadCover(url)
     }
