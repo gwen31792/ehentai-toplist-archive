@@ -4,13 +4,13 @@
 
 **本次审计未发现可确认的 SQL 注入、直接 XSS 或通过公开业务接口越权写库的路径。** 新增标签候选接口存在重复计算。SSH 目录挂载、图片请求策略和 3 条高危依赖公告在更新前已经存在。
 
-**当前状态为已完成审计，尚未实施加固。** 以下优先级是根据项目实际使用场景给出的建议，与依赖公告的严重程度分开判断。若日常不使用 Web 开发容器，可先处理爬虫。
+**已移除 Web 开发容器的 SSH 目录挂载，已有容器需重建才能生效。** 其余事项仍待处理。以下优先级根据项目实际使用场景给出，与依赖公告的严重程度分开判断。
 
 ## 新对话接手清单
 
 | 建议优先级 | 事项 | 验收重点 |
 | --- | --- | --- |
-| 高，使用容器时 | 移除开发容器的 SSH 目录挂载 | 容器不再挂载宿主机密钥目录，需要的 Git 操作仍可用 |
+| 高，已修复 | 移除开发容器的 SSH 目录挂载 | 重建后以 `node` 用户运行，不挂载宿主机密钥目录，Git 操作仍可用 |
 | 高 | 限制爬虫下载和解析开销，跟进 Cheerio 间接依赖 | 正常采集结果不变，异常响应按既有规则结束或重试，不写入残缺数据 |
 | 中 | 收紧 Web 和爬虫图片请求范围 | 默认端口与跳转策略生效，合法封面可用，图片请求不带登录 Cookie |
 | 中 | 复用标签候选集合 | 同榜同语言连续翻页不重复提取整榜标签，不同语言和搜索词的结果正确 |
@@ -33,11 +33,13 @@
 
 ## 建议按以下顺序加固
 
-### 1. 使用开发容器时，先移除 SSH 目录挂载
+### 1. 移除开发容器的 SSH 目录挂载（已修复）
 
-[Web 开发容器](../apps/web/.devcontainer/devcontainer.json#L30)以 root 运行，将宿主机整个 `~/.ssh` 挂到容器里，创建时还会[安装项目依赖](../apps/web/scripts/dev-container.sh#L4)。这是旧配置。使用该容器时，容器内进程可能读写宿主机的密钥文件和 SSH 配置。没有证据表明密钥已经泄露。[Docker 挂载权限](https://docs.docker.com/engine/storage/bind-mounts/)
+旧配置将宿主机整个 `~/.ssh` 挂到容器，容器内进程可能读写密钥和 SSH 配置。没有证据表明密钥已经泄露。[Web 开发容器](../apps/web/.devcontainer/devcontainer.json)已删除该挂载，改用[镜像中的 `node` 用户](../apps/web/.devcontainer/Dockerfile)执行 `pnpm install`，不再覆盖 Git 身份或 `origin`。
 
-删除目录挂载，使用非 root 用户。确需 Git 访问时，优先使用受限的 SSH agent 或凭据助手。只读挂载仍允许读取私钥。重建后核对挂载清单和 Git 操作。[VS Code 凭据共享](https://code.visualstudio.com/remote/advancedcontainers/sharing-git-credentials)
+已有容器请在 VS Code 中执行 `Dev Containers: Rebuild Container`。旧版脚本设置的 [`github-gwen` 别名](../apps/web/.devcontainer/github.conf)在容器内指向 [`ssh.github.com:443`](https://docs.github.com/en/authentication/troubleshooting-ssh/using-ssh-over-the-https-port)。需要远程认证时，SSH 可使用仅加载所需密钥的 agent，HTTPS 可使用凭据助手。详见 [VS Code 凭据共享](https://code.visualstudio.com/remote/advancedcontainers/sharing-git-credentials)。
+
+用 Dev Containers CLI 在临时仓库重建后，`docker inspect` 确认只挂载了工作区。容器内以 `node` 用户完成初始化、本地克隆和抓取，通过 HTTPS 匿名读取了 GitHub 上的 `HEAD`。用 `ssh -G` 核对了别名和端口，未使用个人密钥验证 SSH 登录。
 
 ### 2. 限制爬虫下载和解析的开销
 

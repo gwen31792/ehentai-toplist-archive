@@ -9,7 +9,7 @@
 		3000,
 		8788
 	],
-	"postCreateCommand": "chmod +x ./scripts/dev-container.sh && ./scripts/dev-container.sh",
+	"postCreateCommand": "pnpm install",
 	"customizations": {
 		"vscode": {
 			"extensions": [
@@ -27,8 +27,5 @@
 			]
 		}
 	},
-	"remoteUser": "root",
-	"mounts":[
-    	"source=${localEnv:HOME}${localEnv:USERPROFILE}/.ssh,target=/root/.ssh,type=bind,consistency=cached"
-	]
+	"remoteUser": "node"
 }
