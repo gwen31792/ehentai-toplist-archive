@@ -1,0 +1,164 @@
+# 榜单归档项目安全审计与加固交接
+
+2026-12-28 · `main` · `48bb86c` → `92659ab` · 19 个提交，涉及 79 个文件
+
+**本次审计未发现可确认的 SQL 注入、直接 XSS 或通过公开业务接口越权写库的路径。** 新增标签候选接口存在重复计算。SSH 目录挂载、图片请求策略和 3 条高危依赖公告在更新前已经存在。
+
+**当前状态为已完成审计，尚未实施加固。** 以下优先级是根据项目实际使用场景给出的建议，与依赖公告的严重程度分开判断。若日常不使用 Web 开发容器，可先处理爬虫。
+
+## 新对话接手清单
+
+| 建议优先级 | 事项 | 验收重点 |
+| --- | --- | --- |
+| 高，使用容器时 | 移除开发容器的 SSH 目录挂载 | 容器不再挂载宿主机密钥目录，需要的 Git 操作仍可用 |
+| 高 | 限制爬虫下载和解析开销，跟进 Cheerio 间接依赖 | 正常采集结果不变，异常响应按既有规则结束或重试，不写入残缺数据 |
+| 中 | 收紧 Web 和爬虫图片请求范围 | 默认端口与跳转策略生效，合法封面可用，图片请求不带登录 Cookie |
+| 中 | 复用标签候选集合 | 同榜同语言连续翻页不重复提取整榜标签，不同语言和搜索词的结果正确 |
+| 中 | 隔离开发 D1、导出文件和诊断日志 | 本地默认不写生产库，导出文件不会误提交，日志不含完整来源地址 |
+| 低 | 核对响应头，明确客户端字段范围，标注外部文本来源 | 检查实际响应、客户端字段集合和机器可读文档 |
+
+接手时先对比当前分支与 `92659ab`，核实哪些项仍然存在，再按新对话指定的范围处理。保留公开访问和批量下载能力，不引入登录、API Key 或 LLM 专属限额。开发环境可能连接生产 D1，回归优先使用本地测试和模拟网络。本次审计不包含部署、生产写入或凭据变更。
+
+## 新功能核查
+
+| 范围 | 核查结果 | 代码依据 |
+| --- | --- | --- |
+| 榜单、候选和 Markdown | 年份只能映射到预声明的表。日期和周期用参数绑定，分类、标签、搜索、名次和分页均在查询后处理。 | [参数校验](../apps/web/src/lib/toplist-query.ts#L43) · [年度表](../packages/db/src/schema/toplist-items.ts#L52) · [查询](../apps/web/src/lib/toplist-data.ts#L104) |
+| 动态站点地图和爬虫写入 | 站点地图按固定年份集合构造 SQL，日期来自服务端。写入使用 Drizzle 的结构化操作和参数化模板。离线迁移只接受匹配四位年份的本地分区名。 | [站点地图](../apps/web/src/lib/toplist-data.ts#L72) · [榜单写入](../apps/crawler/src/toplist-storage.ts#L125) · [迁移](../packages/db/sql/migrate-toplist.mjs#L10) |
+| 页面与 Markdown | 标题、标签通过 React 文本节点展示。Markdown 转义换行、表格、链接和 HTML 语法，响应类型为 `text/markdown`。未发现直接执行外部 HTML 的路径。 | [标签](../apps/web/src/components/gallery-tags.tsx#L10) · [转义](../apps/web/src/lib/toplist-markdown.ts#L16) · [测试](../apps/web/test/toplist-markdown.test.mjs#L112) |
+| 完整视图、链接和缓存 | JSON 明确选取 5 或 18 个字段，错误响应隐藏内部异常。日期和周期确定整榜缓存键，不混入 Cookie。Markdown 直链禁用存储，协商响应保留 `Vary: Accept`。 | [字段](../apps/web/src/lib/toplist-item.ts#L5) · [链接](../apps/web/src/lib/gallery-url.ts#L21) · [缓存](../apps/web/src/lib/toplist-data.ts#L41) · [协商](../apps/web/src/lib/toplist-negotiation.ts#L82) |
+| 写权限与凭据 | Web 榜单路由只读，爬虫的普通 HTTP 入口返回 403。采集写入由后台任务处理。翻译下载已改为匿名，携带 Cookie 的榜单请求禁用自动跳转。 | [爬虫入口](../apps/crawler/src/index.ts#L20) · [翻译下载](../apps/crawler/src/crawl-tags-translation.ts#L52) · [榜单请求](../apps/crawler/src/crawl-toplist.ts#L156) |
+
+后续若把筛选下推到 D1，仍要绑定参数值，并用固定映射选择列名和排序方向。[D1 参数绑定](https://developers.cloudflare.com/d1/worker-api/prepared-statements/)
+
+## 建议按以下顺序加固
+
+### 1. 使用开发容器时，先移除 SSH 目录挂载
+
+[Web 开发容器](../apps/web/.devcontainer/devcontainer.json#L30)以 root 运行，将宿主机整个 `~/.ssh` 挂到容器里，创建时还会[安装项目依赖](../apps/web/scripts/dev-container.sh#L4)。这是旧配置。使用该容器时，容器内进程可能读写宿主机的密钥文件和 SSH 配置。没有证据表明密钥已经泄露。[Docker 挂载权限](https://docs.docker.com/engine/storage/bind-mounts/)
+
+删除目录挂载，使用非 root 用户。确需 Git 访问时，优先使用受限的 SSH agent 或凭据助手。只读挂载仍允许读取私钥。重建后核对挂载清单和 Git 操作。[VS Code 凭据共享](https://code.visualstudio.com/remote/advancedcontainers/sharing-git-credentials)
+
+### 2. 限制爬虫下载和解析的开销
+
+[榜单 HTML](../apps/crawler/src/crawl-toplist.ts#L156)、[详情 JSON](../apps/crawler/src/gallery-api.ts#L91) 和[翻译文件](../apps/crawler/src/crawl-tags-translation.ts#L52)设有超时，但未限制实际读取的字节数。[预览图探测](../apps/crawler/src/preview-assets.ts#L95)还缺少独立超时。当前 [image-dimensions 2.5.0](../pnpm-lock.yaml#L5767) 的 `imageDimensionsFromStream` 在识别出尺寸前会不断拼接已读数据。异常响应可能拖慢采集或耗尽内存。同一 Cloudflare Workers 隔离实例中的请求共享 128 MB 内存。[Workers 资源限制](https://developers.cloudflare.com/workers/platform/limits/)
+
+按资源类型分别设定读取上限和超时。先统计正常体积并预留余量，读取过程中按实际字节计数，超限就取消流。不要只依赖 `Content-Length`。用本地模拟响应验证无长度头、超限、超时和正常数据，确保失败时不会写入不完整结果。回归时保留[采集与重试规则](toplist-operations.md#缺页与中断)，按[画廊详情抓取与回填](gallery-detail-backfill.md)检查已有资料和检查日期。解析库升级应与这些保护一起推进。
+
+### 3. 收紧图片出站范围
+
+[Next.js 配置](../apps/web/next.config.ts#L22)将初始远程地址限制在 HTTPS 的 `ehgt.org`，但显式开启了 `dangerouslyAllowLocalIP`，未显式限定端口，沿用默认最多 3 次跳转。该配置早于近期改动。本地安装的 [OpenNext 1.21.0](../pnpm-lock.yaml#L2849) 图片处理器未实现该 IP 开关。检查该包的 `dist/cli/templates/images.js` 可见，`fetchWithRedirects` 在首次校验后不会对跳转目标再次应用域名白名单。实际风险取决于上游是否跳转以及部署环境的网络限制。未证实线上存在可访问内网的 SSRF。[Next.js 图片重定向](https://nextjs.org/docs/app/api-reference/components/image#maximumredirects)
+
+移除允许本地 IP 的设置，在 `remotePatterns` 中用 `port: ''` 限定默认 HTTPS 端口。确认封面不依赖跳转后设置 `maximumRedirects: 0`。若必须跳转，逐跳校验目的地。爬虫的[预览图请求](../apps/crawler/src/preview-assets.ts#L97)也应显式禁止自动跳转，并在[内部代理](../apps/crawler/src/index.ts#L159)按任务限制目标和方法。仅允许榜单任务向固定原站发送 Cookie。[Workers 重定向规则](https://developers.cloudflare.com/workers/runtime-apis/request/)
+
+### 4. 降低新候选接口的重复计算
+
+[候选接口](../apps/web/src/lib/toplist-api.ts#L44)在分页前[提取、去重并排序整榜标签](../apps/web/src/lib/gallery-tags.ts#L67)。本地模拟 1,000 条记录、1,001 个不同标签，整榜缓存命中时，`limit=1` 和 `limit=20` 均读取了 1,000 行标签。这 1,000 次是内存中的字段读取，未追加 D1 查询。尚无线上过载数据。
+
+按归档日、周期、语言及整榜版本复用未筛选的候选集合，再执行搜索和分页。沿用现有空榜和错误不缓存规则。验证不同搜索词不会互相影响，更新整榜时同步失效。分页参数已要求正安全整数，主榜按实际结果切片。后续若要控制单次响应体积，应先评估兼容性并更新 OpenAPI，保留批量访问能力。
+
+### 5. 隔离开发数据，减少意外外泄
+
+- [Web](../apps/web/wrangler.jsonc#L18) 与 [Crawler](../apps/crawler/cloudflare.config.ts#L28) 的开发配置连接同一远程 D1。建议默认使用本地或独立测试库，显式选择远程环境。爬虫离线模式只关闭远程绑定，测试仍需模拟网络。[Cloudflare 开发绑定](https://developers.cloudflare.com/workers/local-development/bindings-per-env/)
+- [生成样本的脚本](../apps/web/scripts/generate-mock.sh#L1)先导出完整远程数据库，再筛选少量数据。`dump.sql`、`1.sql`、`2.sql` 均未被 Git 忽略。本次工作树中没有这些导出文件。优先复用已有的内存测试样本，确需导出时使用仓库外的受限临时目录。
+- [预览图错误日志](../apps/crawler/src/preview-assets.ts#L240)会写入完整来源地址及错误消息。建议只记录画廊 ID、状态码和错误类别。核对 KV 写入令牌的权限范围，确认旧 GitHub 令牌是否仍在使用，再清理闲置凭据。[Cloudflare 令牌权限](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)
+
+## 依赖审计
+
+同一天分别对两个版本的锁文件执行 `pnpm audit --prod` 和 `pnpm audit`，按 GitHub 公告 ID 去重。旧版在独立临时目录检查，没有切换工作区。全量包含生产依赖，旧版一条公告可能命中多个依赖版本。公告数量不能直接推算线上可利用的漏洞数量。
+
+| 范围 | 更新前 | 更新后 | 新增公告 |
+| --- | ---: | ---: | ---: |
+| 生产依赖 | 28 | 11（3 高、8 中） | 0 |
+| 全部依赖 | 76 | 16（3 高、12 中、1 低） | 0 |
+
+生产依赖的 3 条高危公告均来自 [Cheerio 1.2.0 的间接依赖](../pnpm-lock.yaml#L12692)，更新前已存在。
+
+| 公告 | 与本项目的关系 | 修复版本 |
+| --- | --- | --- |
+| [domutils 的节点处理](https://github.com/advisories/GHSA-42h4-gpjh-8xhf) | 优先处理。[爬虫](../apps/crawler/src/crawl-toplist.ts#L83)在外部 HTML 上使用 Cheerio 的 `.find()`，涉及该调用链，可能增加 CPU 开销。 | 3.2.2 → 4.1.0 及以上 |
+| [parse5 的解析异常](https://github.com/advisories/GHSA-wp8c-jm64-5g84) | 使用了解析器，输入经 `Response.text()` 解码，解析处还有异常处理。未证实公告所述崩溃能在此路径发生。 | 7.3.0 → 8.1.1 及以上 |
+| [domutils 的订阅源解析](https://github.com/advisories/GHSA-67qx-9g9r-35qr) | 未找到业务调用 `getFeed` 或 `parseFeed`。 | 3.2.2 → 4.1.0 及以上 |
+
+审计当日查询 npm 时，Cheerio 最新稳定版为 1.2.0，它声明的 `domutils@^3.2.2` 和 `parse5@^7.3.0` 均不包含修复版本。接手时可用 `npm view cheerio@latest version dependencies --json` 复核。优先跟进兼容更新，确需提前修复时单独验证补丁或替代方案，避免直接强制跨主版本升级。其余 8 条中危包括 `domutils` 4 条、`css-what` 3 条和 `terser` 1 条。选择器来自固定代码。Terser 涉及构建时的源码映射，需结合发布产物判断，未确认有源码外泄。[Terser 公告](https://github.com/advisories/GHSA-6jpm-p5cq-9q44)
+
+### 其余公告明细
+
+下表列出另外 13 条公告。版本为锁文件中命中的版本。处理依赖前先复核当前公告及上游兼容范围。
+
+| 范围 | 依赖及版本 | 等级 | 公告 |
+| --- | --- | --- | --- |
+| 生产依赖 | `css-what@6.2.2` | 中 | [GHSA-2xp8-p559-r942](https://github.com/advisories/GHSA-2xp8-p559-r942)、[GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4)、[GHSA-9j36-46c5-8qff](https://github.com/advisories/GHSA-9j36-46c5-8qff) |
+| 生产依赖 | `domutils@3.2.2` | 中 | [GHSA-5pwf-qwq7-cwxj](https://github.com/advisories/GHSA-5pwf-qwq7-cwxj)、[GHSA-f3vc-4w2g-4762](https://github.com/advisories/GHSA-f3vc-4w2g-4762)、[GHSA-pvqx-4ghw-x6gp](https://github.com/advisories/GHSA-pvqx-4ghw-x6gp)、[GHSA-qx47-vpjg-465w](https://github.com/advisories/GHSA-qx47-vpjg-465w) |
+| 生产依赖 | `terser@5.46.0` | 中 | [GHSA-6jpm-p5cq-9q44](https://github.com/advisories/GHSA-6jpm-p5cq-9q44) |
+| 仅开发 | `esbuild@0.18.20` | 中 | [GHSA-67mh-4wv8-2f99](https://github.com/advisories/GHSA-67mh-4wv8-2f99) |
+| 仅开发 | `glob@10.5.0` | 中 | [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) |
+| 仅开发 | `minimatch@9.0.9` | 中 | [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4)、[GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) |
+| 仅开发 | `minimatch@11.0.8` | 低 | [GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w) |
+
+生产依赖中的 `domutils`、`css-what`、`parse5` 经 Cheerio 引入，`terser` 经 Web 的 OpenNext 工具链引入。仅开发环境命中的 `esbuild` 来自 Drizzle Kit，`glob` 和 `minimatch` 来自 Nx 相关依赖。
+
+## 后续防护
+
+- 在[共享查询](../apps/web/src/lib/toplist-data.ts#L110)中显式列举要传给客户端的字段。现在排除了内部时间戳，但未来新增列可能自动进入页面数据。加一项字段集合回归测试。
+- 核对线上响应头。如果边缘层未配置，建议添加 `X-Content-Type-Options: nosniff` 和适合站点的 `Referrer-Policy`。如不需要嵌入，使用 CSP 的 `frame-ancestors 'none'`。静态资源的 `_headers` 不覆盖动态 Worker 响应。[Cloudflare 响应头规则](https://developers.cloudflare.com/workers/static-assets/headers/) [Next.js 安全响应头](https://nextjs.org/docs/app/api-reference/config/next-config-js/headers)
+- 在 `llms.txt` 和 OpenAPI 中说明外站标题、标签和上传者均为不可信数据，供下游助手按数据处理。Markdown 转义保护表格结构，无法消除自然语言对下游模型的影响。本站代码未发现执行模型指令的逻辑。[OWASP 间接提示注入](https://genai.owasp.org/llmrisk/llm01-prompt-injection/)
+
+## 验证记录
+
+审计环境为 Node.js v26.15.0、pnpm 12.5.1、Next.js 16.5.1、OpenNext Cloudflare 1.21.0。以下是 `92659ab` 的本地记录。复查时如版本变化，应重新运行测试并记录新的结果。
+
+### 仓库测试和依赖检查
+
+从仓库根目录运行以下命令。依赖审计会访问软件包注册表，结果可能随新公告发布而变化。
+
+```sh
+pnpm nx run-many -t test --skipNxCache --output-style=static
+pnpm audit --prod --json
+pnpm audit --json
+```
+
+| 项目 | 通过 | 失败 | 跳过 |
+| --- | ---: | ---: | ---: |
+| Web | 89 | 0 | 0 |
+| Crawler | 143 | 0 | 0 |
+| DB | 4 | 0 | 0 |
+| 合计 | 236 | 0 | 0 |
+
+下列两组补充检查在审计时单独运行，没有计入 236 项仓库测试。
+
+### SQL 参数绑定
+
+使用[测试样本](../apps/web/test/toplist-fixture.mjs)、内存 SQLite 和模拟 D1，在 `prepare` 与 `bind` 处记录查询模板和实参。6 次同年有效请求全部返回 200，仅生成 1 个 SQL 模板。条件和排序片段如下。
+
+```sql
+WHERE ("toplist_items_2026"."list_date" = ? and "toplist_items_2026"."period_type" = ?) order by "toplist_items_2026"."rank"
+```
+
+每次的第一个绑定值为预览图同步状态 `synced`，其余两个值见下表。主榜和候选用 `list_date`，Markdown 用 `date`。筛选、搜索和分页参数均未拼入 SQL。
+
+| 入口 | 附加参数 | 绑定日期 | 绑定周期 |
+| --- | --- | --- | --- |
+| 主榜 | 无 | 2026-12-24 | `day` |
+| 主榜 | `locale=zh`、`tag=l:中文`、`gallery_type=Manga`、`rank_from=10`、`rank_to=32`、`limit=2`、`view=full` | 2026-12-24 | `day` |
+| 候选 | `tag_search=artist`、`limit=1` | 2026-12-24 | `day` |
+| Markdown | `page=2` | 2026-12-24 | `day` |
+| 主榜 | 无 | 2026-12-23 | `month` |
+| 候选 | `locale=zh` | 2026-12-24 | `all` |
+
+在主榜和候选接口分别以 `list_date=2026-12-24`、`period_type=day` 为基准，单独设置 `list_date=2026-02-29`、`period_type=week`、`page=0`、`locale=de`。这 8 次请求均返回 400，调用 `prepare` 的次数均为 0。可结合[参数测试](../apps/web/test/toplist-params.test.mjs#L225)复查。
+
+### 候选接口的计算量
+
+模拟整榜缓存命中，设置 1,000 行数据。每行含一个公共标签和一个独有标签，共 1,001 个不同标签。固定日期、周期和语言，仅改变页长，在每行的 `tags` 属性上统计读取次数。
+
+| 请求页长 | 返回标签数 | 整榜标签字段读取次数 | 新增 D1 查询 |
+| ---: | ---: | ---: | ---: |
+| 1 | 1 | 1,000 | 0 |
+| 20 | 20 | 1,000 | 0 |
+
+优化后可用相同数据复测，检查第二次分页请求是否复用候选集合。还要验证中文和英文分别计算、更新整榜后候选同步刷新，并保留[原有的缓存行为](../apps/web/test/toplist-cache.test.mjs#L101)。
+
+### 未验证的范围
+
+本次覆盖源码、配置、锁文件及本地模拟行为，未访问生产站点或远程 D1，未触发实际抓取，未读取私钥。线上 Worker 版本、WAF、最终响应头、令牌权限及历史日志均未核实。没有证据表明已发生入侵、凭据泄露或线上过载。
