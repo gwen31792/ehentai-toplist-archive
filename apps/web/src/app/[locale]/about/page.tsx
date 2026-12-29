@@ -4,6 +4,10 @@ import { GitHubLink } from '@/components/github-link'
 import { LanguageSelector } from '@/components/language-selector'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { Link } from '@/lib/navigation'
+import { LLMS_PATH, OPENAPI_PATH, TOPLIST_API_PATH, TOPLIST_OPTIONS_PATH } from '@/lib/site'
+import { toplistDataHref } from '@/lib/toplist-links'
+
+const exampleHref = `${toplistDataHref('2026-12-01', 'day')}&tag=l%3Achinese&limit=10`
 
 export default async function About() {
   const [t, tSections] = await Promise.all([getTranslations('pages.about'), getTranslations('pages.about.sections')])
@@ -42,6 +46,30 @@ export default async function About() {
                 >
                   {chunks}
                 </Link>
+              ),
+            })}
+          </p>
+
+          <h2 className="mb-4 text-2xl font-bold tracking-wide">{tSections('api.title')}</h2>
+          <p className="mb-4 leading-relaxed tracking-wide">
+            {tSections('api.paragraph1', { toplist: TOPLIST_API_PATH, options: TOPLIST_OPTIONS_PATH })}
+          </p>
+          <p className="mb-4 leading-relaxed tracking-wide">
+            {tSections.rich('api.paragraph2', {
+              spec: chunks => (
+                <a href={OPENAPI_PATH} className="link-hover-underline text-blue-600 dark:text-blue-400">
+                  {chunks}
+                </a>
+              ),
+              guide: chunks => (
+                <a href={LLMS_PATH} className="link-hover-underline text-blue-600 dark:text-blue-400">
+                  {chunks}
+                </a>
+              ),
+              example: chunks => (
+                <a href={exampleHref} className="link-hover-underline text-blue-600 dark:text-blue-400">
+                  {chunks}
+                </a>
               ),
             })}
           </p>

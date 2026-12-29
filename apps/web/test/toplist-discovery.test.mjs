@@ -11,12 +11,16 @@ import { TOPLIST_PERIOD_TYPES } from '@ehentai-toplist-archive/db'
 
 import nextConfig from '../next.config.ts'
 import { GET as catalogGet, HEAD as catalogHead } from '../src/app/.well-known/api-catalog/route.ts'
+import { GET as getOptions } from '../src/app/api/v1/toplist/options/route.ts'
+import { GET as getToplist } from '../src/app/api/v1/toplist/route.ts'
 import robots from '../src/app/robots.ts'
 import sitemap, { dynamic } from '../src/app/sitemap.ts'
 import { locales } from '../src/i18n/routing.ts'
 import { toplistDataHref, toplistSearch } from '../src/lib/toplist-links.ts'
 import { preserveMarkdownSearch } from '../src/lib/toplist-negotiation.ts'
 import proxy, { config } from '../src/proxy.ts'
+
+import { setupToplistDb } from './toplist-fixture.mjs'
 
 const origin = 'https://ehentai-toplist-archive.com'
 const apiPaths = ['/api/v1/toplist', '/api/v1/toplist/options']
@@ -63,6 +67,49 @@ test('API 目录列出主查询和选项，GET 和无正文的 HEAD 都提供目
       'service-doc': [{ href: origin + '/llms.txt', type: 'text/plain' }],
     })),
   })
+})
+
+test('双语 README 的候选值可直接查询同榜，前十条匹配保留原榜名次', async t => {
+  const { db } = setupToplistDb(t)
+  // 倒序写入，只有偶数名命中。第十一条匹配应留在下一页。
+  const item = db.prepare("INSERT INTO toplist_items_2026 VALUES (?, ?, '2026-12-01', 'day', NULL)")
+  const gallery = db.prepare('INSERT INTO galleries (gallery_id, tags) VALUES (?, ?)')
+  for (let rank = 22; rank > 0; rank--) {
+    const id = 23 - rank
+    item.run(id, rank)
+    gallery.run(id, rank % 2 === 0 ? 'l:chinese' : 'l:japanese')
+  }
+
+  for (const file of ['README.md', 'docs/README-zh.md']) {
+    const readme = readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8')
+    const section = readme.split(/^## /m)[1]
+    assert.match(section, /^API (quick start|快速入门)$/m)
+    const links = [...section.matchAll(/\]\((https:\/\/[^)]+)\)|<(https:\/\/[^>]+)>/g)].map(m => m[1] ?? m[2])
+    assert.deepEqual(links, [
+      origin + '/openapi.json',
+      origin + '/llms.txt',
+      origin + '/api/v1/toplist?list_date=2026-12-01&period_type=day&tag=l%3Achinese&limit=10',
+      origin + '/api/v1/toplist/options?list_date=2026-12-01&period_type=day&tag_search=l%3Achinese',
+    ])
+    const [, , query, options] = links
+    const candidates = await getOptions(new Request(options))
+    assert.equal(candidates.status, 200)
+    const { tags, locale } = await candidates.json()
+    assert.equal(locale, 'en')
+    assert.deepEqual(
+      tags.map(tag => tag.value),
+      [new URL(query).searchParams.get('tag')],
+    )
+
+    const results = await getToplist(new Request(query))
+    assert.equal(results.status, 200)
+    const body = await results.json()
+    assert.equal(body.matched_count, 11)
+    assert.deepEqual(
+      body.items.map(row => row.rank),
+      [2, 4, 6, 8, 10, 12, 14, 16, 18, 20],
+    )
+  }
 })
 
 test('llms.txt 独立说明政策和查询方法，区分最新日榜和固定历史示例', () => {

@@ -5,7 +5,8 @@ export const TOPLIST_OPTIONS_PATH = `${TOPLIST_API_PATH}/options`
 export const TOPLIST_API_PATHS = [TOPLIST_API_PATH, TOPLIST_OPTIONS_PATH]
 export const OPENAPI_PATH = '/openapi.json'
 export const LLMS_PATH = '/llms.txt'
-export const CATALOG_LINK = '</.well-known/api-catalog>; rel="api-catalog"'
+export const CATALOG_PATH = '/.well-known/api-catalog'
+export const CATALOG_LINK = `<${CATALOG_PATH}>; rel="api-catalog"`
 export const DISCOVERY_LINKS = [
   `<${LLMS_PATH}>; rel="describedby"; type="text/plain"`,
   CATALOG_LINK,

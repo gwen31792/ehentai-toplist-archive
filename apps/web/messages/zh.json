@@ -25,6 +25,11 @@
           "paragraph2": "本应用仅提供 E-Hentai 官方未提供的历史排行榜数据，不会影响其正常流量。用户浏览具体画廊时仍需访问 E-Hentai 官网",
           "paragraph3": "关于本应用的技术相关的内容，包括技术栈，依赖的互联网基础设施，前后端交互架构以及更新说明，请到 <link>GitHub</link>"
         },
+        "api": {
+          "title": "榜单 API",
+          "paragraph1": "通过 GET {toplist} 可以按日期和周期查询榜单，按画廊类型或标签筛选，无需登录或密钥。不确定类型或标签怎么填时，可先查询 {options} 获取候选值。",
+          "paragraph2": "这个<example>示例请求</example>从 2026 年 12 月 1 日的日榜中选出排名最高的十条中文作品。更多参数请参阅 <spec>OpenAPI 规范</spec>和<guide>查询指南</guide>。"
+        },
         "feedback": {
           "title": "反馈",
           "paragraph1": "如果你有任何问题或者功能上的建议，欢迎在 <link>GitHub Issues</link> 上提出"

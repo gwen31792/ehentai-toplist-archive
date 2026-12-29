@@ -60,7 +60,7 @@
         "inputs": ["withOpenApi", "^default"]
       },
       "test": {
-        "inputs": ["withOpenApi", "^default"],
+        "inputs": ["withOpenApi", "^default", "{workspaceRoot}/README.md", "{workspaceRoot}/docs/README-zh.md"],
         "dependsOn": ["^build"]
       },
       "typecheck": {

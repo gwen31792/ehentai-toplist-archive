@@ -8,6 +8,7 @@ import { LanguageSelector } from '@/components/language-selector'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { ToplistQueryControls } from '@/components/toplist-query-controls'
 import { Link } from '@/lib/navigation'
+import { CATALOG_PATH, LLMS_PATH, OPENAPI_PATH } from '@/lib/site'
 import { queryToplistItems, resolveToplistParams } from '@/lib/toplist-data'
 
 // 首页 server page：负责解析 URL、查询首屏数据，并把查询控件和表格拼装起来。
@@ -46,6 +47,10 @@ export default async function Home({ searchParams }: HomeProps) {
 
   return (
     <div className="flex min-h-[calc(100vh+50px)] flex-col items-center justify-start bg-zinc-100 transition-colors dark:bg-zinc-900">
+      {/* React 在服务端将这些站级链接提升到 head，正文和导航仍由原有组件渲染。 */}
+      <link rel="service-desc" type="application/json" href={OPENAPI_PATH} />
+      <link rel="api-catalog" href={CATALOG_PATH} />
+      <link rel="describedby" type="text/plain" href={LLMS_PATH} />
       <div className="absolute top-4 right-4 flex items-center space-x-2 max-sm:top-1 max-sm:right-2">
         <LanguageSelector />
         <GitHubLink />

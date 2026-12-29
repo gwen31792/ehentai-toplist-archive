@@ -25,6 +25,11 @@
           "paragraph2": "The app only provides historical toplist data that E-Hentai itself does not offer. It does not affect E-Hentai's regular traffic. Users still need to visit the official E-Hentai website to browse specific galleries.",
           "paragraph3": "For technical details about this application, including the tech stack, the underlying infrastructure, the frontend-backend interaction architecture, and changelog, please refer to the <link>GitHub repository</link>."
         },
+        "api": {
+          "title": "Toplist API",
+          "paragraph1": "Use GET {toplist} to look up a toplist by date and period and filter by gallery type or tag. To see which types and tags are available, query {options} first. No login or API key is required.",
+          "paragraph2": "This <example>example request</example> returns the ten highest-ranked Chinese-language galleries on the daily toplist for December 1, 2026. See the <spec>OpenAPI specification</spec> and the <guide>query guide</guide> for more options."
+        },
         "feedback": {
           "title": "Feedback",
           "paragraph1": "If you have any questions or suggestions for features, feel free to submit them via <link>GitHub Issues</link>."
