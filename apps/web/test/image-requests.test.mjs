@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { hasRemoteMatch } from 'next/dist/shared/lib/match-remote-pattern.js'
 
 import nextConfig from '../next.config.ts'
-import { validPreviewUrl } from '../src/lib/gallery-url.ts'
+import { canRenderPreview, validPreviewUrl, validTorrentsUrl } from '../src/lib/gallery-url.ts'
 
 const cover = 'https://ehgt.org/w/cover.webp'
 const rejected = [
@@ -14,6 +14,24 @@ const rejected = [
   'https://sub.ehgt.org/a',
   'https://ehgt.org.example/a',
 ]
+
+test('浏览器缺少 URL.parse 时仍能校验封面和种子链接', t => {
+  const original = Object.getOwnPropertyDescriptor(URL, 'parse')
+  if (original) {
+    delete URL.parse
+    t.after(() => Object.defineProperty(URL, 'parse', original))
+  }
+
+  const torrents = 'https://e-hentai.org/gallerytorrents.php?gid=101&t=abcd'
+  assert.equal(canRenderPreview(cover), true)
+  assert.equal(canRenderPreview('https://ehgt.org/cover.svg?v=1'), false)
+  assert.equal(validTorrentsUrl(torrents, 101), true)
+  assert.equal(validTorrentsUrl(torrents, 102), false)
+  for (const value of [null, '', 'not a URL', '//ehgt.org/cover.webp']) {
+    assert.equal(canRenderPreview(value), false)
+    assert.equal(validTorrentsUrl(value, 101), false)
+  }
+})
 
 test('Next 图片优化与页面只放行 ehgt.org 的默认 HTTPS 端口，禁用本地 IP 和跳转', () => {
   const images = nextConfig.images

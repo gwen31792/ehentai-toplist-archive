@@ -31,9 +31,18 @@ export function getGalleryHref(
   return validGalleryUrl(gallery_url, gallery_id) ? rewriteGalleryUrlForExhentai(gallery_url, useExhentai) : null
 }
 
+// 旧版浏览器没有 URL.parse。无效地址只隐藏对应的封面或链接，不能中断榜单渲染。
+function parseAbsoluteUrl(value: string | null): URL | null {
+  if (!value) return null
+  try {
+    return new URL(value)
+  } catch {
+    return null
+  }
+}
+
 export function validPreviewUrl(value: string | null): value is string {
-  if (!value) return false
-  const url = URL.parse(value)
+  const url = parseAbsoluteUrl(value)
   return url?.protocol === 'https:' && url.origin === 'https://ehgt.org' && !url.username && !url.password
 }
 
@@ -43,8 +52,7 @@ export function canRenderPreview(value: string | null): value is string {
 }
 
 export function validTorrentsUrl(value: string | null, id: number): value is string {
-  if (!value) return false
-  const url = URL.parse(value)
+  const url = parseAbsoluteUrl(value)
   return (
     url?.origin === 'https://e-hentai.org'
     && !url.username
