@@ -1308,7 +1308,9 @@ test('Compact 默认显示前 12 个标签，Extended 保留分组，两者提�
   const compact = render(data, 20, 'zh', { layout: 'Compact' })
   assert.match(compact, />标签7</)
   assert.doesNotMatch(compact, /标签8/)
+  assert.match(compact, /title="artist:甲"[^>]*opacity-75/)
   const extended = render(data, 20, 'zh', { layout: 'Extended' })
+  assert.doesNotMatch(extended, /title="artist:甲"[^>]*opacity-/)
   for (const html of [compact, extended]) {
     assert.match(html, /title="artist:甲"/)
     assert.match(html, /title="artist:author"/)
@@ -1340,10 +1342,14 @@ test('部分 OR 筛选用完整标签匹配，Compact 稳定置顶命中项，Ex
   assert.equal(compact.match(/<span /g).length, 12)
   assert.match(compact, /artist:甲.*artist:乙.*language:日语.*group:甲.*other:标签7/)
   assert.doesNotMatch(compact, /标签8|标签9/)
+  assert.doesNotMatch(compact, /<div[^>]*opacity-/)
+  assert.match(compact, /title="group:甲"[^>]*opacity-75/)
   const extended = render(ExtendedTags)
   assert.match(extended, /语言.*社团.*其他.*标签9.*画师.*artist:甲.*artist:乙/)
+  assert.doesNotMatch(extended, /opacity-/)
   for (const html of [compact, extended]) {
-    assert.match(html, /title="artist:甲"[^>]*text-white/)
-    assert.doesNotMatch(html, /title="group:甲"[^>]*text-white/)
+    assert.equal(html.match(/title="artist:[甲乙]"[^>]*bg-primary\b/g)?.length, 2)
+    assert.doesNotMatch(html, /title="artist:[甲乙]"[^>]*opacity-/)
+    assert.doesNotMatch(html, /title="group:甲"[^>]*bg-primary/)
   }
 })

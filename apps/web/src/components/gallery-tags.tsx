@@ -77,15 +77,23 @@ export function ArchiveTags({
   )
 }
 
-function Tag({ namespace, label, highlighted }: { namespace: string; label: string; highlighted: boolean }) {
+interface TagProps {
+  namespace: string
+  label: string
+  highlighted: boolean
+  compact?: boolean
+}
+
+function Tag({ namespace, label, highlighted, compact }: TagProps) {
   return (
     <span
       title={`${namespace}:${label}`}
       className={cn(
-        'max-w-full truncate rounded border px-[5px] text-xs font-bold',
+        'max-w-full truncate rounded-[5px] border px-[5px] text-xs font-bold',
         highlighted
-          ? 'border-zinc-800 bg-zinc-800 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900'
-          : 'border-zinc-400 bg-zinc-50 text-zinc-700 dark:border-zinc-500 dark:bg-zinc-800 dark:text-zinc-200',
+          ? 'border-primary bg-primary text-primary-foreground'
+          : 'border-zinc-400 bg-zinc-50 text-zinc-700 dark:border-zinc-500 dark:bg-zinc-800 dark:text-zinc-300',
+        compact && !highlighted && 'opacity-75',
       )}
     >
       {label}
@@ -97,9 +105,9 @@ function Tag({ namespace, label, highlighted }: { namespace: string; label: stri
 export function CompactTags({ tags, highlightedTags }: GalleryTagsProps) {
   const ordered = highlightedTags ? prioritizeSelectedTags(tags, highlightedTags) : tags
   return (
-    <div className={cn('flex h-4.5 flex-wrap gap-1 overflow-hidden', !highlightedTags && 'opacity-75')}>
+    <div className="flex h-4.5 flex-wrap gap-1 overflow-hidden">
       {ordered.slice(0, 12).map((tag, index) => (
-        <Tag key={index} {...parseTag(tag)} highlighted={highlightedTags?.has(tag) ?? false} />
+        <Tag key={index} {...parseTag(tag)} highlighted={highlightedTags?.has(tag) ?? false} compact />
       ))}
     </div>
   )
