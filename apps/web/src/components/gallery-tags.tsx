@@ -6,8 +6,6 @@ import { parseTag } from '@/lib/gallery-tags'
 import { prioritizeSelectedTags } from '@/lib/table-tag-selection'
 import { cn } from '@/lib/utils'
 
-import type { TagFilterMode } from '@/lib/table-preferences'
-
 interface GalleryTagsProps {
   tags: string[]
   highlightedTags: Set<string> | null
@@ -16,43 +14,31 @@ interface GalleryTagsProps {
 const mobileTagLimit = 5
 
 // Archive 只在窄屏收起靠后的非命中项，分隔符随标签一起隐藏。桌面仍按原顺序显示完整文本。
-export function ArchiveTags({
-  tags,
-  selectedTags,
-  mode,
-}: {
-  tags: string[]
-  selectedTags: Set<string> | null
-  mode: TagFilterMode
-}) {
+export function ArchiveTags({ tags, highlightedTags }: GalleryTagsProps) {
   const t = useTranslations('components.dataTable')
   const [expanded, setExpanded] = useState(false)
   const rest = tags.slice(mobileTagLimit)
-  const hiddenCount = selectedTags ? rest.filter(tag => !selectedTags.has(tag)).length : rest.length
+  const hiddenCount = highlightedTags ? rest.filter(tag => !highlightedTags.has(tag)).length : rest.length
 
   if (!tags.length) return null
   return (
     <div className="text-sm break-all whitespace-normal max-md:mt-1 max-md:text-[13px] max-md:leading-5 max-md:break-normal max-md:wrap-anywhere max-md:text-zinc-600 dark:max-md:text-zinc-400">
-      {selectedTags ? (
+      {highlightedTags ? (
         tags.map((tag, index) => {
-          const selected = selectedTags.has(tag)
+          const selected = highlightedTags.has(tag)
           return (
             <span
               key={index}
               className={!expanded && index >= mobileTagLimit && !selected ? 'max-md:hidden' : undefined}
             >
               {index > 0 && ', '}
-              {mode === 'or' ? (
-                <span
-                  className={
-                    selected ? 'font-semibold text-zinc-950 dark:text-zinc-50' : 'text-zinc-600 dark:text-zinc-300'
-                  }
-                >
-                  {tag}
-                </span>
-              ) : (
-                tag
-              )}
+              <span
+                className={
+                  selected ? 'font-semibold text-zinc-950 dark:text-zinc-50' : 'text-zinc-600 dark:text-zinc-300'
+                }
+              >
+                {tag}
+              </span>
             </span>
           )
         })

@@ -187,7 +187,8 @@ export function DataTable({ data, listParams }: DataTableProps) {
     setTypeSelectionIntent,
     setPreserveTypeSelection,
   )
-  const highlightedTags = tagFilterMode === 'or' && tags.filter?.size ? tags.filter : null
+  // 两种模式都高亮实际命中的标签。全选时 filter 为 null，不能用弹窗的全部勾选项。
+  const highlightedTags = tags.filter
   // 快捷筛选只覆盖本榜的显示，保留原选择（包括其他榜单的类型），方便再点一次恢复。
   const typeFilter = useMemo(() => (quickType ? new Set([quickType]) : types.filter), [quickType, types.filter])
   const columnFilters = useMemo(
@@ -331,7 +332,7 @@ export function DataTable({ data, listParams }: DataTableProps) {
       columnHelper.accessor(row => localizedTags(row, locale), {
         id: 'tags',
         header: () => t('headers.tags'),
-        cell: info => <ArchiveTags tags={info.getValue()} selectedTags={tags.filter} mode={tagFilterMode} />,
+        cell: info => <ArchiveTags tags={info.getValue()} highlightedTags={highlightedTags} />,
         size: 300,
         filterFn: filterTags,
       }),
@@ -376,7 +377,7 @@ export function DataTable({ data, listParams }: DataTableProps) {
         size: 150,
       }),
     ],
-    [categoryFilter, useExhentaiGalleryLinks, previewSide, tags.filter, tagFilterMode, locale, t],
+    [categoryFilter, useExhentaiGalleryLinks, previewSide, highlightedTags, locale, t],
   )
 
   // oxlint-disable-next-line react/incompatible-library -- TanStack Table's useReactTable returns stable function references

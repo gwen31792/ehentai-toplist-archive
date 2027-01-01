@@ -929,6 +929,21 @@ test('全部标签模式下，页面默认全选不启用标签过滤，保留�
   assert.doesNotMatch(html, /[\d,]+ matched/)
 })
 
+test('任一标签和全部标签在默认全选时都不高亮', async t => {
+  const render = await createTableRenderer(t)
+  for (const tagFilterMode of ['or', 'and']) {
+    for (const layout of ['Archive', 'Compact', 'Extended']) {
+      const html = render(rows(2), 10, 'en', { layout, tagFilterMode })
+      if (layout === 'Archive') {
+        assert.match(html, />a:selected, b:other</)
+      } else {
+        assert.match(html, /title="artist:selected"/)
+        assert.doesNotMatch(html, /title="artist:selected"[^>]*bg-primary/)
+      }
+    }
+  }
+})
+
 async function createTableRenderer(t) {
   // tsx 在 Node 中将 next/image 的 CommonJS 默认导出多包了一层。仅在测试加载时解包。
   const hooks = registerHooks({
@@ -1168,30 +1183,32 @@ test('实际表格首屏保留空字段、无链接和缺图行，积分区分 0
   assert.doesNotMatch(empty, /Rows per page|<nav|Go to page/)
 })
 
-test('Archive 窄屏折叠完整标签，OR 和 AND 均保留后排命中项，桌面仍有全部原文', async t => {
+test('Archive 在原位置加粗完整命中项，窄屏只折叠靠后的普通标签', async t => {
   await createTableRenderer(t)
   const { ArchiveTags } = await import('../src/components/gallery-tags.tsx')
   const tags = ['l:中文', 'p:Wake Up, Girls!', 'a:甲', 'g:乙', 'c:丙', 'o:风景', 'o:全彩']
-  const render = (selectedTags, mode) =>
+  const render = highlightedTags =>
     renderToStaticMarkup(
       React.createElement(
         NextIntlClientProvider,
         { locale: 'zh', messages: zhMessages, timeZone: 'UTC' },
-        React.createElement(ArchiveTags, { tags, selectedTags, mode }),
+        React.createElement(ArchiveTags, { tags, highlightedTags }),
       ),
     )
 
-  assert.match(render(null, 'or'), /展开其余 2 个标签/)
-  for (const mode of ['or', 'and']) {
-    const html = render(new Set(['o:全彩']), mode)
-    assert.match(html, /展开其余 1 个标签/)
-    const folded = html.match(/<span class="max-md:hidden">.*?<\/span>/g)
-    assert.equal(folded?.length, 1)
-    assert.match(folded[0], /o:风景/)
-    assert.equal(html.includes('font-semibold'), mode === 'or')
-    assert.equal(html.split('<button')[0].replace(/<[^>]+>/g, ''), tags.join(', '))
-    assert.doesNotMatch(render(new Set(['o:风景', 'o:全彩']), mode), /<button/)
-  }
+  const unfiltered = render(null)
+  assert.match(unfiltered, /展开其余 2 个标签/)
+  assert.doesNotMatch(unfiltered, /font-semibold/)
+  const html = render(new Set(['o:全彩']))
+  assert.match(html, /展开其余 1 个标签/)
+  const folded = html.match(/<span class="max-md:hidden">.*?<\/span>/g)
+  assert.equal(folded?.length, 1)
+  assert.match(folded[0], /o:风景/)
+  assert.match(html, /font-semibold[^>]*>o:全彩</)
+  assert.equal(html.split('<button')[0].replace(/<[^>]+>/g, ''), tags.join(', '))
+  const multiple = render(new Set(['o:全彩', 'o:风景']))
+  assert.doesNotMatch(multiple, /<button/)
+  assert.match(multiple, /font-semibold[^>]*>o:风景<.*font-semibold[^>]*>o:全彩</)
 })
 
 test('五种固定布局只展示当前页，沿用链接校验和打开方式，缺图、缺评分及空榜均可展示', async t => {
@@ -1322,29 +1339,32 @@ test('Compact 默认显示前 12 个标签，Extended 保留分组，两者提�
   assert.match(extended, />author<.*unknown.*>test:value<.*>no prefix</)
 })
 
-test('部分 OR 筛选用完整标签匹配，Compact 稳定置顶命中项，Extended 只高亮并保留分组顺序', async t => {
+test('OR 和 AND 命中同一画廊时，Compact 稳定置顶完整标签，Extended 在原分组内高亮', async t => {
   await createTableRenderer(t)
   const { CompactTags, ExtendedTags } = await import('../src/components/gallery-tags.tsx')
   const tags = ['l:日语', 'g:甲', ...Array.from({ length: 10 }, (_, i) => 'o:标签' + i), 'a:甲', 'a:乙'].join(', ')
   const highlightedTags = new Set(['a:乙', 'a:甲'])
   const data = [{ ...rows(1)[0], tags }]
-  const filtered = model(data, 10, buildColumnFilters(highlightedTags, null, 'or')).getRowModel().rows
-  assert.equal(filtered.length, 1)
-  const render = component =>
-    renderToStaticMarkup(
+  const render = (component, mode) => {
+    const filtered = model(data, 10, buildColumnFilters(highlightedTags, null, mode)).getRowModel().rows
+    assert.equal(filtered.length, 1)
+    return renderToStaticMarkup(
       React.createElement(
         NextIntlClientProvider,
         { locale: 'zh', messages: zhMessages, timeZone: 'UTC' },
         React.createElement(component, { tags: filtered[0].getValue('tags'), highlightedTags }),
       ),
     )
-  const compact = render(CompactTags)
+  }
+  const compact = render(CompactTags, 'or')
+  assert.equal(render(CompactTags, 'and'), compact)
   assert.equal(compact.match(/<span /g).length, 12)
   assert.match(compact, /artist:甲.*artist:乙.*language:日语.*group:甲.*other:标签7/)
   assert.doesNotMatch(compact, /标签8|标签9/)
   assert.doesNotMatch(compact, /<div[^>]*opacity-/)
   assert.match(compact, /title="group:甲"[^>]*opacity-75/)
-  const extended = render(ExtendedTags)
+  const extended = render(ExtendedTags, 'or')
+  assert.equal(render(ExtendedTags, 'and'), extended)
   assert.match(extended, /语言.*社团.*其他.*标签9.*画师.*artist:甲.*artist:乙/)
   assert.doesNotMatch(extended, /opacity-/)
   for (const html of [compact, extended]) {
